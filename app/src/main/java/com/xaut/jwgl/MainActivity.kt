@@ -1,0 +1,292 @@
+package com.xaut.jwgl
+
+import android.content.Intent
+import android.net.Uri
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathFillType
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.PathParser
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.xaut.jwgl.ui.LoginScreen
+import com.xaut.jwgl.ui.MainViewModel
+import com.xaut.jwgl.ui.Screen
+import com.xaut.jwgl.ui.exams.ExamsScreen
+import com.xaut.jwgl.ui.grades.GradesScreen
+import com.xaut.jwgl.ui.home.HomeScreen
+import com.xaut.jwgl.ui.mine.MineScreen
+import com.xaut.jwgl.ui.theme.XautJwglTheme
+import com.xaut.jwgl.ui.timetable.TimetableScreen
+import top.yukonga.miuix.kmp.basic.Button
+import top.yukonga.miuix.kmp.basic.ButtonDefaults
+import top.yukonga.miuix.kmp.basic.LinearProgressIndicator
+import top.yukonga.miuix.kmp.basic.Scaffold
+import top.yukonga.miuix.kmp.basic.SnackbarHost
+import top.yukonga.miuix.kmp.basic.SnackbarHostState
+import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.blur.layerBackdrop
+import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
+import top.yukonga.miuix.kmp.glass.GlassNavigationBar
+import top.yukonga.miuix.kmp.glass.GlassNavigationItem
+import top.yukonga.miuix.kmp.icon.MiuixIcons
+import top.yukonga.miuix.kmp.icon.symbol.DigitalStatistics
+import top.yukonga.miuix.kmp.icon.symbol.Profile
+import top.yukonga.miuix.kmp.icon.symbol.Tasks
+import top.yukonga.miuix.kmp.overlay.OverlayDialog
+import top.yukonga.miuix.kmp.symbol.toImageVector
+import top.yukonga.miuix.kmp.theme.ColorSchemeMode
+import top.yukonga.miuix.kmp.theme.MiuixTheme
+
+/** 主页面四个 Tab，itemIndex 对应底部玻璃导航里的位置。 */
+private enum class MainTab(val label: String, val itemIndex: Int) {
+    Home("首页", 0),
+    Grades("成绩", 1),
+    Exams("考试", 2),
+    Mine("我的", 3),
+}
+
+// 首页图标自绘一个房子：Miuix 的 HomeButton 在小尺寸下看起来像方框，换成明确的房子轮廓
+private val IconHome: ImageVector = ImageVector.Builder(
+    name = "Home",
+    defaultWidth = 24.dp,
+    defaultHeight = 24.dp,
+    viewportWidth = 24f,
+    viewportHeight = 24f,
+).apply {
+    addPath(
+        pathData = PathParser().parsePathString(
+            "M12 2.8 L2.2 11.0 L3.6 12.6 L5.2 11.3 V20.5 H18.8 V11.3 L20.4 12.6 L21.8 11.0 Z " +
+                "M9.6 20.5 V14.0 H14.4 V20.5 Z"
+        ).toNodes(),
+        pathFillType = PathFillType.EvenOdd,
+        fill = SolidColor(Color.Black),
+    )
+}.build()
+private val IconGrades: ImageVector by lazy { MiuixIcons.Symbol.DigitalStatistics.toImageVector() }
+private val IconExams: ImageVector by lazy { MiuixIcons.Symbol.Tasks.toImageVector() }
+private val IconMine: ImageVector by lazy { MiuixIcons.Symbol.Profile.toImageVector() }
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        setContent {
+            val vm: MainViewModel = viewModel()
+            val themeMode by vm.themeMode.collectAsState()
+            val colorMode = when (themeMode) {
+                1 -> ColorSchemeMode.Light
+                2 -> ColorSchemeMode.Dark
+                else -> ColorSchemeMode.System
+            }
+            XautJwglTheme(mode = colorMode) {
+                when (vm.screen) {
+                    Screen.Login -> LoginScreen(
+                        prefilledAccount = vm.prefilledAccount,
+                        prefilledPassword = vm.prefilledPassword,
+                        loading = vm.loading,
+                        error = vm.error,
+                        onLogin = vm::login,
+                    )
+                    Screen.Main -> MainScaffold(vm)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MainScaffold(vm: MainViewModel) {
+    val scheme = MiuixTheme.colorScheme
+    val appContext = LocalContext.current
+    val versionName = remember(appContext) {
+        runCatching {
+            @Suppress("DEPRECATION")
+            appContext.packageManager.getPackageInfo(appContext.packageName, 0).versionName
+        }.getOrNull().orEmpty()
+    }
+    var tab by remember { mutableStateOf(MainTab.Home) }
+    var showTimetable by remember { mutableStateOf(false) }
+
+    // 记录内容区时先铺页面底色，保证玻璃采样到的是不透明内容
+    val backdrop = rememberLayerBackdrop(backgroundColor = scheme.surface)
+    val snackbar = remember { SnackbarHostState() }
+
+    val courses by vm.courses.collectAsState()
+    val grades by vm.grades.collectAsState()
+    val summary by vm.gradeSummary.collectAsState()
+    val exams by vm.exams.collectAsState()
+    val name by vm.studentName.collectAsState()
+    val semester by vm.semester.collectAsState()
+    val semesterOptions by vm.semesterOptions.collectAsState()
+    val startDate by vm.startDate.collectAsState()
+    val autoRefreshOnOpen by vm.autoRefreshOnOpen.collectAsState()
+    val themeMode by vm.themeMode.collectAsState()
+    val message = vm.message
+    val loading = vm.loading
+
+    val navItems = remember {
+        listOf(
+            GlassNavigationItem(icon = IconHome, label = "首页", contentDescription = "首页"),
+            GlassNavigationItem(icon = IconGrades, label = "成绩", contentDescription = "成绩"),
+            GlassNavigationItem(icon = IconExams, label = "考试", contentDescription = "考试"),
+            GlassNavigationItem(icon = IconMine, label = "我的", contentDescription = "我的"),
+        )
+    }
+
+    LaunchedEffect(message) {
+        val text = message ?: return@LaunchedEffect
+        snackbar.showSnackbar(text)
+        vm.dismissMessage()
+    }
+
+    BackHandler(enabled = showTimetable) { showTimetable = false }
+
+    Scaffold(
+        containerColor = scheme.surface,
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
+        snackbarHost = {
+            Box(Modifier.padding(bottom = 84.dp)) {
+                SnackbarHost(snackbar)
+            }
+        },
+    ) { _ ->
+        Box(Modifier.fillMaxSize().background(scheme.surface)) {
+            // 内容区录进 backdrop；只录内容，不含导航栏自己
+            Box(Modifier.fillMaxSize().layerBackdrop(backdrop)) {
+                if (showTimetable) {
+                    TimetableScreen(
+                        courses = courses,
+                        currentWeek = vm.currentWeek(),
+                        onBack = { showTimetable = false },
+                    )
+                } else {
+                    when (tab) {
+                        MainTab.Home -> HomeScreen(
+                            courses = courses,
+                            studentName = name,
+                            account = vm.prefilledAccount,
+                            semester = semester,
+                            currentWeek = vm.currentWeek(),
+                            onOpenTimetable = { showTimetable = true },
+                        )
+                        MainTab.Grades -> GradesScreen(grades = grades, summary = summary)
+                        MainTab.Exams -> ExamsScreen(exams = exams)
+                        MainTab.Mine -> MineScreen(
+                            account = vm.prefilledAccount,
+                            name = name,
+                            semester = semester,
+                            semesterOptions = semesterOptions,
+                            startDate = startDate,
+                            currentWeek = vm.currentWeek(),
+                            onRefresh = vm::refresh,
+                            onSetStartDate = vm::setStartDate,
+                            onSelectSemester = vm::selectSemester,
+                            autoRefreshOnOpen = autoRefreshOnOpen,
+                            onAutoRefreshChange = vm::setAutoRefreshOnOpen,
+                            themeMode = themeMode,
+                            onThemeModeChange = vm::setThemeMode,
+                            versionName = versionName,
+                            checkingUpdate = vm.checkingUpdate,
+                            onCheckUpdate = { vm.checkUpdate(versionName) },
+                            onLogout = vm::logout,
+                        )
+                    }
+                }
+            }
+
+            if (!showTimetable) {
+                GlassNavigationBar(
+                    items = navItems,
+                    selectedIndex = tab.itemIndex,
+                    onSelect = { index ->
+                        when (index) {
+                            0 -> tab = MainTab.Home
+                            1 -> tab = MainTab.Grades
+                            2 -> tab = MainTab.Exams
+                            3 -> tab = MainTab.Mine
+                        }
+                    },
+                    backdrop = backdrop,
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(horizontal = 12.dp),
+                    selectedColor = scheme.onSurface,
+                    indicatorColor = scheme.primary.copy(alpha = 0.12f),
+                )
+            }
+
+            if (loading) {
+                LinearProgressIndicator(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .statusBarsPadding()
+                        .height(3.dp)
+                        .align(Alignment.TopCenter),
+                )
+            }
+
+            // 发现 GitHub 新版本时的更新弹窗
+            vm.availableUpdate?.let { update ->
+                OverlayDialog(
+                    show = true,
+                    title = "发现新版本 v${update.version}",
+                    summary = buildString {
+                        append("当前版本 v$versionName")
+                        if (update.notes.isNotBlank()) append("\n\n").append(update.notes)
+                    },
+                    onDismissRequest = vm::dismissUpdate,
+                ) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Button(
+                            onClick = vm::dismissUpdate,
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Text("稍后", style = MiuixTheme.textStyles.button, color = scheme.onSecondaryVariant)
+                        }
+                        Button(
+                            onClick = {
+                                vm.dismissUpdate()
+                                val intent = Intent(Intent.ACTION_VIEW, Uri.parse(update.downloadUrl))
+                                if (runCatching { appContext.startActivity(intent) }.isFailure) {
+                                    runCatching {
+                                        appContext.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(update.htmlUrl)))
+                                    }
+                                }
+                            },
+                            modifier = Modifier.weight(1f),
+                            colors = ButtonDefaults.buttonColorsPrimary(),
+                        ) {
+                            Text("去下载", style = MiuixTheme.textStyles.button, color = scheme.onPrimary)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
