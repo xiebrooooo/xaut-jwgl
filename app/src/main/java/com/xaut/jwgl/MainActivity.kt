@@ -6,9 +6,11 @@ import android.net.Uri
 import android.os.Bundle
 import android.provider.Settings
 import androidx.activity.ComponentActivity
-import androidx.activity.compose.BackHandler
+import androidx.activity.compose.PredictiveBackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -21,19 +23,23 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathFillType
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.PathParser
 import androidx.compose.ui.platform.LocalContext
@@ -71,6 +77,8 @@ import top.yukonga.miuix.kmp.overlay.OverlayDialog
 import top.yukonga.miuix.kmp.symbol.toImageVector
 import top.yukonga.miuix.kmp.theme.ColorSchemeMode
 import top.yukonga.miuix.kmp.theme.MiuixTheme
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
 import java.io.File
 
 /** 主页面四个 Tab，itemIndex 对应底部玻璃导航里的位置。 */
@@ -171,6 +179,13 @@ private fun MainScaffold(vm: MainViewModel) {
     var tab by remember { mutableStateOf(MainTab.Home) }
     var showTimetable by remember { mutableStateOf(false) }
 
+    // 底栏 Tab 的返回栈 + 预测性返回手势进度
+    val tabStack = remember { mutableStateListOf<MainTab>() }
+    val backProgress = remember { Animatable(0f) }
+    val backScope = rememberCoroutineScope()
+    var previewTab by remember { mutableStateOf(MainTab.Home) }
+    var previewTimetable by remember { mutableStateOf(false) }
+
     // 记录内容区时先铺页面底色，保证玻璃采样到的是不透明内容
     val backdrop = rememberLayerBackdrop(backgroundColor = scheme.surface)
     val snackbar = remember { SnackbarHostState() }
@@ -197,13 +212,85 @@ private fun MainScaffold(vm: MainViewModel) {
         )
     }
 
+    // 渲染指定 Tab / 周课表页（当前页面和预测性返回预览都复用它）
+    val renderScreen: @Composable (MainTab, Boolean) -> Unit = { renderTab, renderTimetable ->
+        if (renderTimetable) {
+            TimetableScreen(
+                courses = courses,
+                currentWeek = vm.currentWeek(),
+                onBack = { showTimetable = false },
+            )
+        } else {
+            when (renderTab) {
+                MainTab.Home -> HomeScreen(
+                    courses = courses,
+                    studentName = name,
+                    account = vm.prefilledAccount,
+                    semester = semester,
+                    currentWeek = vm.currentWeek(),
+                    onOpenTimetable = { showTimetable = true },
+                )
+                MainTab.Grades -> GradesScreen(grades = grades, summary = summary)
+                MainTab.Exams -> ExamsScreen(exams = exams)
+                MainTab.Mine -> MineScreen(
+                    account = vm.prefilledAccount,
+                    name = name,
+                    semester = semester,
+                    semesterOptions = semesterOptions,
+                    startDate = startDate,
+                    currentWeek = vm.currentWeek(),
+                    onRefresh = vm::refresh,
+                    onSetStartDate = vm::setStartDate,
+                    onSelectSemester = vm::selectSemester,
+                    autoRefreshOnOpen = autoRefreshOnOpen,
+                    onAutoRefreshChange = vm::setAutoRefreshOnOpen,
+                    themeMode = themeMode,
+                    onThemeModeChange = vm::setThemeMode,
+                    versionName = versionName,
+                    checkingUpdate = vm.checkingUpdate,
+                    onCheckUpdate = { vm.checkUpdate(versionName) },
+                    onLogout = vm::logout,
+                )
+            }
+        }
+    }
+
     LaunchedEffect(message) {
         val text = message ?: return@LaunchedEffect
         snackbar.showSnackbar(text)
         vm.dismissMessage()
     }
 
-    BackHandler(enabled = showTimetable) { showTimetable = false }
+    // 预测性返回：侧滑到一半时露出目标页面，松手提交返回，滑回边缘取消
+    val hasBackTarget = showTimetable || tabStack.isNotEmpty() || tab != MainTab.Home
+    PredictiveBackHandler(enabled = hasBackTarget) { progress ->
+        val targetTimetable = showTimetable
+        val targetTab = when {
+            showTimetable -> tab
+            tabStack.isNotEmpty() -> tabStack.last()
+            else -> MainTab.Home
+        }
+        previewTab = targetTab
+        previewTimetable = targetTimetable
+        try {
+            progress.collect { event ->
+                backProgress.snapTo(event.progress.coerceIn(0f, 1f))
+            }
+            // 松手：正式返回
+            backProgress.snapTo(0f)
+            if (targetTimetable) {
+                showTimetable = false
+            } else if (tabStack.isNotEmpty()) {
+                tab = tabStack.removeAt(tabStack.lastIndex)
+            } else {
+                tab = MainTab.Home
+            }
+        } catch (e: CancellationException) {
+            // 滑回边缘取消：进度回弹到原界面
+            backScope.launch { backProgress.animateTo(0f, tween(160)) }
+            throw e
+        }
+    }
 
     Scaffold(
         containerColor = scheme.surface,
@@ -215,78 +302,80 @@ private fun MainScaffold(vm: MainViewModel) {
         },
     ) { _ ->
         Box(Modifier.fillMaxSize().background(scheme.surface)) {
-            // 内容区录进 backdrop；只录内容，不含导航栏自己
-            Box(Modifier.fillMaxSize().layerBackdrop(backdrop)) {
-                if (showTimetable) {
-                    TimetableScreen(
-                        courses = courses,
-                        currentWeek = vm.currentWeek(),
-                        onBack = { showTimetable = false },
-                    )
-                } else {
-                    when (tab) {
-                        MainTab.Home -> HomeScreen(
-                            courses = courses,
-                            studentName = name,
-                            account = vm.prefilledAccount,
-                            semester = semester,
-                            currentWeek = vm.currentWeek(),
-                            onOpenTimetable = { showTimetable = true },
-                        )
-                        MainTab.Grades -> GradesScreen(grades = grades, summary = summary)
-                        MainTab.Exams -> ExamsScreen(exams = exams)
-                        MainTab.Mine -> MineScreen(
-                            account = vm.prefilledAccount,
-                            name = name,
-                            semester = semester,
-                            semesterOptions = semesterOptions,
-                            startDate = startDate,
-                            currentWeek = vm.currentWeek(),
-                            onRefresh = vm::refresh,
-                            onSetStartDate = vm::setStartDate,
-                            onSelectSemester = vm::selectSemester,
-                            autoRefreshOnOpen = autoRefreshOnOpen,
-                            onAutoRefreshChange = vm::setAutoRefreshOnOpen,
-                            themeMode = themeMode,
-                            onThemeModeChange = vm::setThemeMode,
-                            versionName = versionName,
-                            checkingUpdate = vm.checkingUpdate,
-                            onCheckUpdate = { vm.checkUpdate(versionName) },
-                            onLogout = vm::logout,
-                        )
-                    }
+            val p = backProgress.value
+
+            // 预测性返回：底层预览目标页面（不参与 backdrop 录制）
+            if (p > 0.001f) {
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            val inner = 0.94f + 0.06f * p
+                            scaleX = inner
+                            scaleY = inner
+                            alpha = p.coerceIn(0f, 1f)
+                        }
+                ) {
+                    renderScreen(previewTab, previewTimetable)
                 }
             }
 
-            if (!showTimetable) {
-                GlassNavigationBar(
-                    items = navItems,
-                    selectedIndex = tab.itemIndex,
-                    onSelect = { index ->
-                        when (index) {
-                            0 -> tab = MainTab.Home
-                            1 -> tab = MainTab.Grades
-                            2 -> tab = MainTab.Exams
-                            3 -> tab = MainTab.Mine
+            // 当前页面 + 玻璃导航 + 加载条：跟着手势缩放、右移、淡出
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        if (p > 0.001f) {
+                            val scale = 1f - 0.06f * p
+                            scaleX = scale
+                            scaleY = scale
+                            translationX = size.width * 0.16f * p
+                            alpha = 1f - 0.18f * p
+                            shape = RoundedCornerShape(16.dp)
+                            clip = true
                         }
-                    },
-                    backdrop = backdrop,
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .padding(horizontal = 12.dp),
-                    selectedColor = scheme.onSurface,
-                    indicatorColor = scheme.primary.copy(alpha = 0.12f),
-                )
-            }
+                    }
+            ) {
+                // 只记录页面内容，不包含导航栏自己（导航要采样它，包含自己会形成渲染循环）
+                Box(Modifier.fillMaxSize().layerBackdrop(backdrop)) {
+                    renderScreen(tab, showTimetable)
+                }
 
-            if (loading) {
-                LinearProgressIndicator(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .statusBarsPadding()
-                        .height(3.dp)
-                        .align(Alignment.TopCenter),
-                )
+                if (!showTimetable) {
+                    GlassNavigationBar(
+                        items = navItems,
+                        selectedIndex = tab.itemIndex,
+                        onSelect = { index ->
+                            val newTab = when (index) {
+                                0 -> MainTab.Home
+                                1 -> MainTab.Grades
+                                2 -> MainTab.Exams
+                                else -> MainTab.Mine
+                            }
+                            if (newTab != tab) {
+                                if (tabStack.size >= 16) tabStack.removeAt(0)
+                                tabStack.add(tab)
+                                tab = newTab
+                            }
+                        },
+                        backdrop = backdrop,
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .padding(horizontal = 12.dp),
+                        selectedColor = scheme.onSurface,
+                        indicatorColor = scheme.primary.copy(alpha = 0.12f),
+                    )
+                }
+
+                if (loading) {
+                    LinearProgressIndicator(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .statusBarsPadding()
+                            .height(3.dp)
+                            .align(Alignment.TopCenter),
+                    )
+                }
             }
 
             // 发现 GitHub 新版本 / 应用内下载进度弹窗

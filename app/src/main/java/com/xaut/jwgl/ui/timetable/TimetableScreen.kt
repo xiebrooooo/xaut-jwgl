@@ -1,6 +1,5 @@
 package com.xaut.jwgl.ui.timetable
 
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -78,8 +77,6 @@ fun TimetableScreen(
     var selectedWeek by remember { mutableIntStateOf(currentWeek.takeIf { it in 1..TOTAL_WEEKS } ?: 1) }
     var detail by remember { mutableStateOf<Course?>(null) }
     var showDetail by remember { mutableStateOf(false) }
-
-    BackHandler(onBack = onBack)
 
     val weekCourses = remember(courses, selectedWeek) { courses.filter { selectedWeek in it.weeks } }
     val verticalScroll = rememberScrollState()
