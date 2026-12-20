@@ -48,6 +48,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathFillType
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.PathParser
 import androidx.compose.ui.platform.LocalContext
@@ -85,6 +86,8 @@ import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.symbol.DigitalStatistics
 import top.yukonga.miuix.kmp.icon.symbol.Profile
 import top.yukonga.miuix.kmp.icon.symbol.Tasks
+import top.yukonga.miuix.kmp.material.GlassMaterials
+import top.yukonga.miuix.kmp.material.GlassStyles
 import top.yukonga.miuix.kmp.overlay.OverlayDialog
 import top.yukonga.miuix.kmp.symbol.toImageVector
 import top.yukonga.miuix.kmp.theme.ColorSchemeMode
@@ -394,6 +397,11 @@ private fun MainScaffold(vm: MainViewModel) {
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .padding(horizontal = 12.dp),
+                    // 更通透的玻璃材质：折射/高光更强、底色混入更少，背景模糊更明显
+                    style = GlassStyles.BionicMediumRegular,
+                    material = GlassMaterials.puredThinGlass(
+                        isDark = scheme.background.luminance() < 0.5f,
+                    ).copy(blurRadius = 32.dp),
                     selectedColor = scheme.onSurface,
                     indicatorColor = scheme.primary.copy(alpha = 0.12f),
                 )
