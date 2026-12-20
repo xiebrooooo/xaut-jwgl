@@ -12,8 +12,11 @@ import com.xaut.jwgl.data.GradeSummary
 import com.xaut.jwgl.data.JwglException
 import com.xaut.jwgl.data.SessionExpiredException
 import com.xaut.jwgl.data.UpdateInfo
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
+import java.io.File
 import java.time.LocalDate
 
 /** 界面当前处于哪个阶段。 */
@@ -47,6 +50,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         private set
     var availableUpdate by mutableStateOf<UpdateInfo?>(null)
         private set
+
+    /** 应用内下载进度（0..1）、是否下载中、下载完成待安装的 APK 路径 */
+    val updateProgress = MutableStateFlow(0f)
+    var updateDownloading by mutableStateOf(false)
+        private set
+    var pendingInstallPath by mutableStateOf<String?>(null)
+        private set
+    private var downloadJob: Job? = null
 
     /** 预填上次登录的学号和密码（加密保存在本机），方便直接再登录。 */
     var prefilledAccount by mutableStateOf("")
@@ -133,35 +144,86 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         repo.setThemeMode(mode)
     }
 
-    /** 从 GitHub Releases 检查更新。 */
-    fun checkUpdate(currentVersion: String) {
-        if (checkingUpdate) return
+    /**
+     * 从 GitHub Releases 检查更新。
+     * @param silent 启动时自动检查：没有新版本或失败时都不弹提示，只在有新版时弹更新弹窗。
+     */
+    fun checkUpdate(currentVersion: String, silent: Boolean = false) {
+        if (checkingUpdate || updateDownloading || availableUpdate != null) return
         checkingUpdate = true
         viewModelScope.launch {
             repo.checkForUpdate(currentVersion).fold(
                 onSuccess = { info ->
                     checkingUpdate = false
                     if (info != null) {
+                        updateProgress.value = 0f
                         availableUpdate = info
-                    } else {
+                    } else if (!silent) {
                         message = "已是最新版本 v$currentVersion"
                     }
                 },
                 onFailure = { e ->
                     checkingUpdate = false
-                    message = when (e) {
-                        is JwglException -> "检查更新失败：${e.message}"
-                        is java.net.UnknownHostException, is java.net.ConnectException -> "连不上 GitHub，请检查网络"
-                        is java.net.SocketTimeoutException -> "检查更新超时，请稍后重试"
-                        else -> "检查更新失败：${e.javaClass.simpleName}"
+                    if (!silent) {
+                        message = when (e) {
+                            is JwglException -> "检查更新失败：${e.message}"
+                            is java.net.UnknownHostException, is java.net.ConnectException -> "连不上 GitHub，请检查网络"
+                            is java.net.SocketTimeoutException -> "检查更新超时，请稍后重试"
+                            else -> "检查更新失败：${e.javaClass.simpleName}"
+                        }
                     }
                 },
             )
         }
     }
 
+    /** 应用内下载更新：32 线程分段、自动选源、SHA-256 校验，完成后交给系统安装器。 */
+    fun startUpdateDownload(update: UpdateInfo) {
+        if (updateDownloading) return
+        val app = getApplication<Application>()
+        val dir = app.getExternalFilesDir("updates") ?: File(app.filesDir, "updates")
+        val dest = File(dir, "xaut-jwgl-v${update.version}.apk")
+        updateDownloading = true
+        updateProgress.value = 0f
+        downloadJob = viewModelScope.launch {
+            repo.downloadUpdate(update, dest) { p -> updateProgress.value = p }.fold(
+                onSuccess = { file ->
+                    updateDownloading = false
+                    availableUpdate = null
+                    updateProgress.value = 1f
+                    pendingInstallPath = file.absolutePath
+                },
+                onFailure = { e ->
+                    updateDownloading = false
+                    message = if (e is kotlinx.coroutines.CancellationException) {
+                        "已取消下载"
+                    } else {
+                        "下载失败：${e.message ?: e.javaClass.simpleName}"
+                    }
+                },
+            )
+        }
+    }
+
+    fun cancelUpdateDownload() {
+        downloadJob?.cancel()
+        downloadJob = null
+        updateDownloading = false
+        updateProgress.value = 0f
+        message = "已取消下载"
+    }
+
     fun dismissUpdate() {
+        if (updateDownloading) return
         availableUpdate = null
+    }
+
+    fun consumePendingInstall() {
+        pendingInstallPath = null
+    }
+
+    fun notifyInstallPermission() {
+        message = "请允许安装未知应用，返回后会自动继续安装"
     }
 
     fun logout() {

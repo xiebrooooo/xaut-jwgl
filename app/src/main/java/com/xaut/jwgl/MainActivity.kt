@@ -1,8 +1,10 @@
 package com.xaut.jwgl
 
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
+import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
@@ -10,7 +12,9 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -18,6 +22,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -33,6 +38,10 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.PathParser
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.core.content.FileProvider
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.xaut.jwgl.ui.LoginScreen
 import com.xaut.jwgl.ui.MainViewModel
@@ -62,6 +71,7 @@ import top.yukonga.miuix.kmp.overlay.OverlayDialog
 import top.yukonga.miuix.kmp.symbol.toImageVector
 import top.yukonga.miuix.kmp.theme.ColorSchemeMode
 import top.yukonga.miuix.kmp.theme.MiuixTheme
+import java.io.File
 
 /** 主页面四个 Tab，itemIndex 对应底部玻璃导航里的位置。 */
 private enum class MainTab(val label: String, val itemIndex: Int) {
@@ -130,6 +140,34 @@ private fun MainScaffold(vm: MainViewModel) {
             appContext.packageManager.getPackageInfo(appContext.packageName, 0).versionName
         }.getOrNull().orEmpty()
     }
+    val updateProgress by vm.updateProgress.collectAsState()
+
+    // 打开 App 进入主界面时静默检查一次 GitHub 更新（有新版本才弹窗）
+    LaunchedEffect(Unit) { vm.checkUpdate(versionName, silent = true) }
+
+    // 下载完成后调起系统安装器；没有安装权限时先打开授权页，授权返回后自动继续
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                val path = vm.pendingInstallPath
+                if (path != null && canInstallPackages(appContext)) {
+                    if (installApk(appContext, path)) vm.consumePendingInstall()
+                }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+    LaunchedEffect(vm.pendingInstallPath) {
+        val path = vm.pendingInstallPath ?: return@LaunchedEffect
+        if (installApk(appContext, path)) {
+            vm.consumePendingInstall()
+        } else {
+            vm.notifyInstallPermission()
+        }
+    }
+
     var tab by remember { mutableStateOf(MainTab.Home) }
     var showTimetable by remember { mutableStateOf(false) }
 
@@ -251,42 +289,82 @@ private fun MainScaffold(vm: MainViewModel) {
                 )
             }
 
-            // 发现 GitHub 新版本时的更新弹窗
+            // 发现 GitHub 新版本 / 应用内下载进度弹窗
             vm.availableUpdate?.let { update ->
+                val downloading = vm.updateDownloading
                 OverlayDialog(
                     show = true,
-                    title = "发现新版本 v${update.version}",
-                    summary = buildString {
-                        append("当前版本 v$versionName")
-                        if (update.notes.isNotBlank()) append("\n\n").append(update.notes)
-                    },
-                    onDismissRequest = vm::dismissUpdate,
-                ) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Button(
-                            onClick = vm::dismissUpdate,
-                            modifier = Modifier.weight(1f),
-                        ) {
-                            Text("稍后", style = MiuixTheme.textStyles.button, color = scheme.onSecondaryVariant)
+                    title = if (downloading) "正在下载更新 v${update.version}" else "发现新版本 v${update.version}",
+                    summary = if (downloading) {
+                        val percent = (updateProgress * 100).toInt().coerceIn(0, 100)
+                        "$percent% · 32 线程分段加速，自动选择较快的下载源"
+                    } else {
+                        buildString {
+                            append("当前版本 v$versionName")
+                            if (update.notes.isNotBlank()) append("\n\n").append(update.notes)
+                            append("\n\n应用内下载并安装，支持 32 线程加速与镜像自动选源")
                         }
-                        Button(
-                            onClick = {
-                                vm.dismissUpdate()
-                                val intent = Intent(Intent.ACTION_VIEW, Uri.parse(update.downloadUrl))
-                                if (runCatching { appContext.startActivity(intent) }.isFailure) {
-                                    runCatching {
-                                        appContext.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(update.htmlUrl)))
-                                    }
-                                }
-                            },
-                            modifier = Modifier.weight(1f),
-                            colors = ButtonDefaults.buttonColorsPrimary(),
-                        ) {
-                            Text("去下载", style = MiuixTheme.textStyles.button, color = scheme.onPrimary)
+                    },
+                    onDismissRequest = { if (!downloading) vm.dismissUpdate() },
+                ) {
+                    if (downloading) {
+                        Column(Modifier.fillMaxWidth()) {
+                            LinearProgressIndicator(
+                                progress = { updateProgress },
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            Spacer(Modifier.height(12.dp))
+                            Button(
+                                onClick = vm::cancelUpdateDownload,
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Text("取消下载", style = MiuixTheme.textStyles.button, color = scheme.onSecondaryVariant)
+                            }
+                        }
+                    } else {
+                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Button(
+                                onClick = vm::dismissUpdate,
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                Text("稍后", style = MiuixTheme.textStyles.button, color = scheme.onSecondaryVariant)
+                            }
+                            Button(
+                                onClick = { vm.startUpdateDownload(update) },
+                                modifier = Modifier.weight(1f),
+                                colors = ButtonDefaults.buttonColorsPrimary(),
+                            ) {
+                                Text("立即更新", style = MiuixTheme.textStyles.button, color = scheme.onPrimary)
+                            }
                         }
                     }
                 }
             }
         }
     }
+}
+
+private fun canInstallPackages(context: Context): Boolean =
+    runCatching { context.packageManager.canRequestPackageInstalls() }.getOrDefault(false)
+
+/** 尝试调起系统安装器；没有「安装未知应用」权限时打开授权页并返回 false。 */
+private fun installApk(context: Context, path: String): Boolean {
+    val file = File(path)
+    if (!file.exists()) return false
+    if (!canInstallPackages(context)) {
+        val intent = Intent(
+            Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+            Uri.parse("package:${context.packageName}"),
+        ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        runCatching { context.startActivity(intent) }
+        return false
+    }
+    return runCatching {
+        val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+        val intent = Intent(Intent.ACTION_VIEW)
+            .setDataAndType(uri, "application/vnd.android.package-archive")
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+        context.startActivity(intent)
+        true
+    }.getOrDefault(false)
 }

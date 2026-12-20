@@ -18,6 +18,10 @@ data class UpdateInfo(
     /** APK 资产下载地址；没有 APK 资产时退到 Release 页面。 */
     val downloadUrl: String,
     val htmlUrl: String,
+    /** APK 大小（字节），未知为 0。 */
+    val size: Long = 0L,
+    /** APK 的 SHA-256（GitHub API 的 digest 字段去掉 sha256: 前缀），未知为空。 */
+    val sha256: String = "",
 )
 
 /** 从公开 GitHub 仓库的 Releases 检查更新（不需要 token）。 */
@@ -46,13 +50,19 @@ class GitHubUpdater {
                 if (version.isBlank()) throw JwglException("发布信息缺少版本号")
 
                 var apkUrl = ""
+                var apkSize = 0L
+                var sha256 = ""
                 val assets = obj.optJSONArray("assets")
                 if (assets != null) {
                     for (i in 0 until assets.length()) {
                         val asset = assets.getJSONObject(i)
                         if (asset.optString("name").endsWith(".apk", ignoreCase = true)) {
                             apkUrl = asset.optString("browser_download_url")
-                            if (apkUrl.isNotBlank()) break
+                            if (apkUrl.isNotBlank()) {
+                                apkSize = asset.optLong("size", 0L)
+                                sha256 = asset.optString("digest").removePrefix("sha256:").trim().lowercase()
+                                break
+                            }
                         }
                     }
                 }
@@ -63,6 +73,8 @@ class GitHubUpdater {
                     notes = obj.optString("body").trim(),
                     downloadUrl = apkUrl.ifBlank { htmlUrl },
                     htmlUrl = htmlUrl,
+                    size = apkSize,
+                    sha256 = sha256,
                 )
             }
         }

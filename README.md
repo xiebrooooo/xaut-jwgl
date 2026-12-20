@@ -64,7 +64,13 @@ app/src/main/java/com/xaut/jwgl/
 
 ## 关于检查更新
 
-「我的 → 检查更新」会请求本仓库的 GitHub Releases 最新版本，与当前版本比较；有新版本时弹出更新说明，点击「去下载」通过浏览器下载最新 APK。
+「我的 → 检查更新」会请求本仓库的 GitHub Releases 最新版本，与当前版本比较；有新版本时弹出更新说明。应用内直接下载 APK 并调起系统安装器（打开 App 时也会静默检查一次更新）。
+
+为改善国内访问 GitHub 较慢的问题：
+
+- **32 线程 HTTP Range 分段下载**：把 APK 切成 32 段并行拉取（每段独立 HTTP/1.1 连接），按节次合并写入。
+- **自动选源**：并行探测 GitHub 直连与国内 GitHub 加速镜像（`gh-proxy.com`、`ghfast.top`、`ghproxy.net`），优先选择支持分段且响应快的源；失败自动换下一个源。
+- **完整性校验**：使用 GitHub Release API 提供的 APK 大小和 SHA-256 校验下载结果，校验不通过自动换源重试。
 
 ## 说明
 

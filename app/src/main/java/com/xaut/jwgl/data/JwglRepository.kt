@@ -17,6 +17,7 @@ class JwglRepository(private val context: Context) {
     private val store = CredentialStore(context)
     val client = JwglClient(store)
     private val updater = GitHubUpdater()
+    private val updateDownloader = UpdateDownloader()
 
     // ---- 对外状态 ----
 
@@ -198,6 +199,15 @@ class JwglRepository(private val context: Context) {
         updater.fetchLatest().map { info ->
             info?.takeIf { isNewerVersion(it.version, currentVersion) }
         }
+
+    /** 应用内下载更新 APK：32 线程分段 + 镜像选源 + SHA-256 校验。 */
+    suspend fun downloadUpdate(
+        update: UpdateInfo,
+        dest: java.io.File,
+        onProgress: (Float) -> Unit,
+    ): Result<java.io.File> = runCatching {
+        updateDownloader.download(update, dest, onProgress)
+    }
 
     /** 会话失效时用本机保存的账号密码自动重新登录。 */
     private suspend fun ensureSession() {
