@@ -53,10 +53,10 @@ class UpdateDownloader {
 
     private val probeClient: OkHttpClient = OkHttpClient.Builder()
         .protocols(listOf(Protocol.HTTP_1_1))
-        .connectTimeout(5, TimeUnit.SECONDS)
-        .readTimeout(5, TimeUnit.SECONDS)
-        // 整个探测请求（含读 64KB）最多 6 秒，防止慢源拖住下载开始
-        .callTimeout(6, TimeUnit.SECONDS)
+        .connectTimeout(3, TimeUnit.SECONDS)
+        .readTimeout(3, TimeUnit.SECONDS)
+        // 探测阶段最多 3.5 秒，慢源会被截断，不再拖住下载开始
+        .callTimeout(3500, TimeUnit.MILLISECONDS)
         .build()
 
     private data class Probe(val total: Long, val supportsRange: Boolean, val elapsedMs: Long)
@@ -69,7 +69,7 @@ class UpdateDownloader {
         val candidates = buildCandidates(update)
         if (candidates.isEmpty()) throw JwglException("下载地址为空")
 
-        // 并行探测直连和各镜像：谁先给出支持 Range 的结果就用谁，不再等最慢的源（慢源单独被 6 秒超时截断）
+        // 并行探测直连和各镜像：先拿到第一个可用源，再多等 0.7 秒收集其它源做对比，按是否支持 Range 和快慢排序
         val probes = coroutineScope {
             val results = mutableListOf<Pair<String, Probe>>()
             val channel = Channel<Pair<String, Probe?>>(Channel.UNLIMITED)
@@ -78,12 +78,21 @@ class UpdateDownloader {
                     channel.send(url to runCatching { probe(url, update.size) }.getOrNull())
                 }
             }
-            withTimeoutOrNull(4500) {
-                for (i in candidates.indices) {
+            withTimeoutOrNull(3000) {
+                // 等第一个可用源
+                while (true) {
                     val item = channel.receive()
                     val probe = item.second ?: continue
                     results.add(item.first to probe)
-                    if (probe.supportsRange) break
+                    break
+                }
+                // 给其它源 0.7 秒的对比窗口，选出最快的
+                withTimeoutOrNull(700) {
+                    while (true) {
+                        val item = channel.receive()
+                        val probe = item.second ?: continue
+                        results.add(item.first to probe)
+                    }
                 }
             }
             jobs.forEach { it.cancel() }
@@ -163,7 +172,7 @@ class UpdateDownloader {
             if (total <= 0) total = resp.body?.contentLength() ?: -1L
             val supportsRange = resp.code == 206 && contentRange.startsWith("bytes ")
             if (supportsRange) {
-                // 读 64KB 粗测一下速度，而不只是握手延迟
+                // 读 64KB 粗测吞吐，用来在国内镜像里挑较快的源
                 resp.body?.byteStream()?.let { input ->
                     val buf = ByteArray(8192)
                     var left = 64 * 1024

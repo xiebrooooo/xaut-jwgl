@@ -464,8 +464,12 @@ private fun MainScaffold(vm: MainViewModel) {
                     show = true,
                     title = if (downloading) "正在下载更新 v${update.version}" else "发现新版本 v${update.version}",
                     summary = if (downloading) {
-                        val percent = (updateProgress * 100).toInt().coerceIn(0, 100)
-                        "$percent% · 32 线程分段加速，自动选择较快的下载源"
+                        if (updateProgress <= 0f) {
+                            "正在选择较快的下载源…"
+                        } else {
+                            val percent = (updateProgress * 100).toInt().coerceIn(0, 100)
+                            "$percent% · 32 线程分段加速"
+                        }
                     } else {
                         buildString {
                             append("当前版本 v$versionName")
