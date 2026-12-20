@@ -36,7 +36,7 @@ import java.util.concurrent.TimeUnit
  */
 class UpdateDownloader {
 
-    private val threads = 32
+    private val threads = THREAD_COUNT
 
     private val client: OkHttpClient = OkHttpClient.Builder()
         .protocols(listOf(Protocol.HTTP_1_1))
@@ -349,6 +349,9 @@ class UpdateDownloader {
     }
 
     companion object {
+        /** 下载时同时进行的线程数，界面文案只展示这个数量 */
+        const val THREAD_COUNT = 32
+
         private const val UA = "XautJwgl-Updater"
 
         /**

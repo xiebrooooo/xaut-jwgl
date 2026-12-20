@@ -60,6 +60,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.xaut.jwgl.data.UpdateDownloader
 import com.xaut.jwgl.ui.LoginScreen
 import com.xaut.jwgl.ui.MainViewModel
 import com.xaut.jwgl.ui.Screen
@@ -465,16 +466,16 @@ private fun MainScaffold(vm: MainViewModel) {
                     title = if (downloading) "正在下载更新 v${update.version}" else "发现新版本 v${update.version}",
                     summary = if (downloading) {
                         if (updateProgress <= 0f) {
-                            "正在选择较快的下载源…"
+                            "正在准备下载…"
                         } else {
                             val percent = (updateProgress * 100).toInt().coerceIn(0, 100)
-                            "$percent% · 32 线程分段加速"
+                            "${UpdateDownloader.THREAD_COUNT} 个线程同时下载 · $percent%"
                         }
                     } else {
                         buildString {
                             append("当前版本 v$versionName")
                             if (update.notes.isNotBlank()) append("\n\n").append(update.notes)
-                            append("\n\n应用内下载并安装，支持 32 线程加速与镜像自动选源")
+                            append("\n\n应用内下载并安装，完成后自动调起系统安装器")
                         }
                     },
                     onDismissRequest = { if (!downloading) vm.dismissUpdate() },
