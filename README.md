@@ -70,8 +70,9 @@ app/src/main/java/com/xaut/jwgl/
 为改善国内访问 GitHub 较慢的问题：
 
 - **32 线程 HTTP Range 分段下载**：把 APK 切成 32 段并行拉取（每段独立 HTTP/1.1 连接），按节次合并写入。
-- **自动选源**：并行探测 GitHub 直连与国内 GitHub 加速镜像（`gh-proxy.com`、`ghfast.top`、`ghproxy.net`），优先选择支持分段且响应快的源；失败自动换下一个源。
+- **自动选源**：并行探测 GitHub 直连与国内 GitHub 加速镜像（`gh-proxy.com`、`ghfast.top`、`ghproxy.net`），拿到第一个支持 Range 的可用源就立即开始下载，慢源单独超时截断，不再等最慢的源；失败自动换下一个源。
 - **完整性校验**：使用 GitHub Release API 提供的 APK 大小和 SHA-256 校验下载结果，校验不通过自动换源重试。
+- **安装包位置与清理**：APK 保存在应用专属目录 `Android/data/com.xaut.jwgl/files/updates/xaut-jwgl-v<版本>.apk`（下载失败或取消会删除临时文件；下载成功后保留，下次更新时自动清理旧版本安装包）。
 
 ## 说明
 

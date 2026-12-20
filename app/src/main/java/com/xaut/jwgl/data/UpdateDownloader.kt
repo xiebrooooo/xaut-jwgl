@@ -4,11 +4,14 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.Call
 import okhttp3.Callback
 import okhttp3.ConnectionPool
@@ -51,7 +54,9 @@ class UpdateDownloader {
     private val probeClient: OkHttpClient = OkHttpClient.Builder()
         .protocols(listOf(Protocol.HTTP_1_1))
         .connectTimeout(5, TimeUnit.SECONDS)
-        .readTimeout(8, TimeUnit.SECONDS)
+        .readTimeout(5, TimeUnit.SECONDS)
+        // 整个探测请求（含读 64KB）最多 6 秒，防止慢源拖住下载开始
+        .callTimeout(6, TimeUnit.SECONDS)
         .build()
 
     private data class Probe(val total: Long, val supportsRange: Boolean, val elapsedMs: Long)
@@ -64,13 +69,25 @@ class UpdateDownloader {
         val candidates = buildCandidates(update)
         if (candidates.isEmpty()) throw JwglException("下载地址为空")
 
-        // 并行探测直连和各镜像：是否支持 Range、响应快慢
+        // 并行探测直连和各镜像：谁先给出支持 Range 的结果就用谁，不再等最慢的源（慢源单独被 6 秒超时截断）
         val probes = coroutineScope {
-            candidates.map { url ->
-                async(Dispatchers.IO) {
-                    url to runCatching { probe(url, update.size) }.getOrNull()
+            val results = mutableListOf<Pair<String, Probe>>()
+            val channel = Channel<Pair<String, Probe?>>(Channel.UNLIMITED)
+            val jobs = candidates.map { url ->
+                launch(Dispatchers.IO) {
+                    channel.send(url to runCatching { probe(url, update.size) }.getOrNull())
                 }
-            }.awaitAll()
+            }
+            withTimeoutOrNull(4500) {
+                for (i in candidates.indices) {
+                    val item = channel.receive()
+                    val probe = item.second ?: continue
+                    results.add(item.first to probe)
+                    if (probe.supportsRange) break
+                }
+            }
+            jobs.forEach { it.cancel() }
+            results
         }.filter { it.second != null }
 
         val ordered = probes

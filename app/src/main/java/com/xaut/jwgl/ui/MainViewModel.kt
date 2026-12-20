@@ -183,6 +183,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val app = getApplication<Application>()
         val dir = app.getExternalFilesDir("updates") ?: File(app.filesDir, "updates")
         val dest = File(dir, "xaut-jwgl-v${update.version}.apk")
+        // 清理之前版本留下的安装包，只保留本次要下载的文件
+        dir.listFiles()?.forEach { f ->
+            if (f.isFile && f.name.endsWith(".apk") && f.name != dest.name) f.delete()
+        }
         updateDownloading = true
         updateProgress.value = 0f
         downloadJob = viewModelScope.launch {
@@ -192,6 +196,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     availableUpdate = null
                     updateProgress.value = 1f
                     pendingInstallPath = file.absolutePath
+                    // 明确告知保存位置；文件保留到下次更新时自动清理
+                    message = "安装包已保存到 ${file.parentFile?.name}/${file.name}（应用专属目录）"
                 },
                 onFailure = { e ->
                     updateDownloading = false
