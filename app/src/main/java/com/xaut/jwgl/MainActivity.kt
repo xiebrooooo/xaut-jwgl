@@ -10,10 +10,13 @@ import androidx.activity.compose.PredictiveBackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutLinearInEasing
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -21,7 +24,10 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredSize
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
@@ -36,6 +42,8 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathFillType
 import androidx.compose.ui.graphics.SolidColor
@@ -43,7 +51,10 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.PathParser
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.util.lerp
 import androidx.core.content.FileProvider
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -80,6 +91,7 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import java.io.File
+import kotlin.math.roundToInt
 
 /** 主页面四个 Tab，itemIndex 对应底部玻璃导航里的位置。 */
 private enum class MainTab(val label: String, val itemIndex: Int) {
@@ -178,13 +190,33 @@ private fun MainScaffold(vm: MainViewModel) {
 
     var tab by remember { mutableStateOf(MainTab.Home) }
     var showTimetable by remember { mutableStateOf(false) }
+    // 首页右上角「周课表」入口在根布局里的位置，用作容器变换的起点
+    var timetableAnchor by remember { mutableStateOf(Rect.Zero) }
 
-    // 底栏 Tab 的返回栈 + 预测性返回手势进度
+    // 底栏 Tab 的返回栈 + 预测性返回手势进度 + 周课表容器变换进度（0=缩在按钮里，1=全屏）
     val tabStack = remember { mutableStateListOf<MainTab>() }
     val backProgress = remember { Animatable(0f) }
+    val drawerProgress = remember { Animatable(0f) }
     val backScope = rememberCoroutineScope()
     var previewTab by remember { mutableStateOf(MainTab.Home) }
-    var previewTimetable by remember { mutableStateOf(false) }
+
+    val openTimetable: () -> Unit = {
+        if (!showTimetable) {
+            showTimetable = true
+            backScope.launch {
+                drawerProgress.snapTo(0f)
+                drawerProgress.animateTo(1f, tween(400, easing = FastOutSlowInEasing))
+            }
+        }
+    }
+    val closeTimetable: () -> Unit = {
+        if (showTimetable) {
+            backScope.launch {
+                drawerProgress.animateTo(0f, tween(260, easing = FastOutLinearInEasing))
+                showTimetable = false
+            }
+        }
+    }
 
     // 记录内容区时先铺页面底色，保证玻璃采样到的是不透明内容
     val backdrop = rememberLayerBackdrop(backgroundColor = scheme.surface)
@@ -212,46 +244,39 @@ private fun MainScaffold(vm: MainViewModel) {
         )
     }
 
-    // 渲染指定 Tab / 周课表页（当前页面和预测性返回预览都复用它）
-    val renderScreen: @Composable (MainTab, Boolean) -> Unit = { renderTab, renderTimetable ->
-        if (renderTimetable) {
-            TimetableScreen(
+    // 渲染指定 Tab 页面（当前页面和预测性返回预览都复用它）
+    val renderScreen: @Composable (MainTab) -> Unit = { renderTab ->
+        when (renderTab) {
+            MainTab.Home -> HomeScreen(
                 courses = courses,
+                studentName = name,
+                account = vm.prefilledAccount,
+                semester = semester,
                 currentWeek = vm.currentWeek(),
-                onBack = { showTimetable = false },
+                onOpenTimetable = openTimetable,
+                onTimetableAnchor = { timetableAnchor = it },
             )
-        } else {
-            when (renderTab) {
-                MainTab.Home -> HomeScreen(
-                    courses = courses,
-                    studentName = name,
-                    account = vm.prefilledAccount,
-                    semester = semester,
-                    currentWeek = vm.currentWeek(),
-                    onOpenTimetable = { showTimetable = true },
-                )
-                MainTab.Grades -> GradesScreen(grades = grades, summary = summary)
-                MainTab.Exams -> ExamsScreen(exams = exams)
-                MainTab.Mine -> MineScreen(
-                    account = vm.prefilledAccount,
-                    name = name,
-                    semester = semester,
-                    semesterOptions = semesterOptions,
-                    startDate = startDate,
-                    currentWeek = vm.currentWeek(),
-                    onRefresh = vm::refresh,
-                    onSetStartDate = vm::setStartDate,
-                    onSelectSemester = vm::selectSemester,
-                    autoRefreshOnOpen = autoRefreshOnOpen,
-                    onAutoRefreshChange = vm::setAutoRefreshOnOpen,
-                    themeMode = themeMode,
-                    onThemeModeChange = vm::setThemeMode,
-                    versionName = versionName,
-                    checkingUpdate = vm.checkingUpdate,
-                    onCheckUpdate = { vm.checkUpdate(versionName) },
-                    onLogout = vm::logout,
-                )
-            }
+            MainTab.Grades -> GradesScreen(grades = grades, summary = summary)
+            MainTab.Exams -> ExamsScreen(exams = exams)
+            MainTab.Mine -> MineScreen(
+                account = vm.prefilledAccount,
+                name = name,
+                semester = semester,
+                semesterOptions = semesterOptions,
+                startDate = startDate,
+                currentWeek = vm.currentWeek(),
+                onRefresh = vm::refresh,
+                onSetStartDate = vm::setStartDate,
+                onSelectSemester = vm::selectSemester,
+                autoRefreshOnOpen = autoRefreshOnOpen,
+                onAutoRefreshChange = vm::setAutoRefreshOnOpen,
+                themeMode = themeMode,
+                onThemeModeChange = vm::setThemeMode,
+                versionName = versionName,
+                checkingUpdate = vm.checkingUpdate,
+                onCheckUpdate = { vm.checkUpdate(versionName) },
+                onLogout = vm::logout,
+            )
         }
     }
 
@@ -261,34 +286,40 @@ private fun MainScaffold(vm: MainViewModel) {
         vm.dismissMessage()
     }
 
-    // 预测性返回：侧滑到一半时露出目标页面，松手提交返回，滑回边缘取消
+    // 预测性返回：周课表按手势缩回右上角按钮露出首页；Tab 切换缩放淡出露出上一页
     val hasBackTarget = showTimetable || tabStack.isNotEmpty() || tab != MainTab.Home
     PredictiveBackHandler(enabled = hasBackTarget) { progress ->
-        val targetTimetable = showTimetable
-        val targetTab = when {
-            showTimetable -> tab
-            tabStack.isNotEmpty() -> tabStack.last()
-            else -> MainTab.Home
-        }
-        previewTab = targetTab
-        previewTimetable = targetTimetable
-        try {
-            progress.collect { event ->
-                backProgress.snapTo(event.progress.coerceIn(0f, 1f))
-            }
-            // 松手：正式返回
-            backProgress.snapTo(0f)
-            if (targetTimetable) {
+        if (showTimetable) {
+            try {
+                // 手势进度 0→1 对应课表从全屏缩回按钮，底层露出首页
+                progress.collect { event ->
+                    drawerProgress.snapTo((1f - event.progress).coerceIn(0f, 1f))
+                }
+                drawerProgress.animateTo(0f, tween(260, easing = FastOutLinearInEasing))
                 showTimetable = false
-            } else if (tabStack.isNotEmpty()) {
-                tab = tabStack.removeAt(tabStack.lastIndex)
-            } else {
-                tab = MainTab.Home
+            } catch (e: CancellationException) {
+                backScope.launch {
+                    drawerProgress.animateTo(1f, tween(180, easing = FastOutSlowInEasing))
+                }
+                throw e
             }
-        } catch (e: CancellationException) {
-            // 滑回边缘取消：进度回弹到原界面
-            backScope.launch { backProgress.animateTo(0f, tween(160)) }
-            throw e
+        } else {
+            val targetTab = if (tabStack.isNotEmpty()) tabStack.last() else MainTab.Home
+            previewTab = targetTab
+            try {
+                progress.collect { event ->
+                    backProgress.snapTo(event.progress.coerceIn(0f, 1f))
+                }
+                backProgress.snapTo(0f)
+                if (tabStack.isNotEmpty()) {
+                    tab = tabStack.removeAt(tabStack.lastIndex)
+                } else {
+                    tab = MainTab.Home
+                }
+            } catch (e: CancellationException) {
+                backScope.launch { backProgress.animateTo(0f, tween(160)) }
+                throw e
+            }
         }
     }
 
@@ -303,9 +334,10 @@ private fun MainScaffold(vm: MainViewModel) {
     ) { _ ->
         Box(Modifier.fillMaxSize().background(scheme.surface)) {
             val p = backProgress.value
+            val drawer = drawerProgress.value
 
-            // 预测性返回：底层预览目标页面（不参与 backdrop 录制）
-            if (p > 0.001f) {
+            // 预测性返回：底层预览目标 Tab（不参与 backdrop 录制）
+            if (!showTimetable && p > 0.001f) {
                 Box(
                     Modifier
                         .fillMaxSize()
@@ -316,16 +348,16 @@ private fun MainScaffold(vm: MainViewModel) {
                             alpha = p.coerceIn(0f, 1f)
                         }
                 ) {
-                    renderScreen(previewTab, previewTimetable)
+                    renderScreen(previewTab)
                 }
             }
 
-            // 当前页面 + 玻璃导航 + 加载条：跟着手势缩放、右移、淡出
+            // 当前页面 + 玻璃导航 + 加载条：Tab 预测性返回时跟着手势缩放、右移、淡出
             Box(
                 Modifier
                     .fillMaxSize()
                     .graphicsLayer {
-                        if (p > 0.001f) {
+                        if (!showTimetable && p > 0.001f) {
                             val scale = 1f - 0.06f * p
                             scaleX = scale
                             scaleY = scale
@@ -338,34 +370,32 @@ private fun MainScaffold(vm: MainViewModel) {
             ) {
                 // 只记录页面内容，不包含导航栏自己（导航要采样它，包含自己会形成渲染循环）
                 Box(Modifier.fillMaxSize().layerBackdrop(backdrop)) {
-                    renderScreen(tab, showTimetable)
+                    renderScreen(tab)
                 }
 
-                if (!showTimetable) {
-                    GlassNavigationBar(
-                        items = navItems,
-                        selectedIndex = tab.itemIndex,
-                        onSelect = { index ->
-                            val newTab = when (index) {
-                                0 -> MainTab.Home
-                                1 -> MainTab.Grades
-                                2 -> MainTab.Exams
-                                else -> MainTab.Mine
-                            }
-                            if (newTab != tab) {
-                                if (tabStack.size >= 16) tabStack.removeAt(0)
-                                tabStack.add(tab)
-                                tab = newTab
-                            }
-                        },
-                        backdrop = backdrop,
-                        modifier = Modifier
-                            .align(Alignment.BottomCenter)
-                            .padding(horizontal = 12.dp),
-                        selectedColor = scheme.onSurface,
-                        indicatorColor = scheme.primary.copy(alpha = 0.12f),
-                    )
-                }
+                GlassNavigationBar(
+                    items = navItems,
+                    selectedIndex = tab.itemIndex,
+                    onSelect = { index ->
+                        val newTab = when (index) {
+                            0 -> MainTab.Home
+                            1 -> MainTab.Grades
+                            2 -> MainTab.Exams
+                            else -> MainTab.Mine
+                        }
+                        if (newTab != tab) {
+                            if (tabStack.size >= 16) tabStack.removeAt(0)
+                            tabStack.add(tab)
+                            tab = newTab
+                        }
+                    },
+                    backdrop = backdrop,
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(horizontal = 12.dp),
+                    selectedColor = scheme.onSurface,
+                    indicatorColor = scheme.primary.copy(alpha = 0.12f),
+                )
 
                 if (loading) {
                     LinearProgressIndicator(
@@ -375,6 +405,55 @@ private fun MainScaffold(vm: MainViewModel) {
                             .height(3.dp)
                             .align(Alignment.TopCenter),
                     )
+                }
+            }
+
+            // 周课表容器变换：从右上角「周课表」椭球按钮的位置和圆角出发，逐渐放大到全屏
+            if (showTimetable || drawer > 0.001f) {
+                BoxWithConstraints(Modifier.fillMaxSize()) {
+                    val density = LocalDensity.current
+                    val boxW = maxWidth
+                    val boxH = maxHeight
+                    val screenW = with(density) { boxW.toPx() }
+                    val screenH = with(density) { boxH.toPx() }
+                    val hasAnchor = timetableAnchor.width > 0f && timetableAnchor.height > 0f
+                    val startX = if (hasAnchor) timetableAnchor.left.coerceIn(0f, screenW) else screenW * 0.65f
+                    val startY = if (hasAnchor) timetableAnchor.top.coerceIn(0f, screenH) else with(density) { 80.dp.toPx() }
+                    val startW = if (hasAnchor) timetableAnchor.width.coerceIn(1f, screenW) else with(density) { 96.dp.toPx() }
+                    val startH = if (hasAnchor) timetableAnchor.height.coerceIn(1f, screenH) else with(density) { 40.dp.toPx() }
+
+                    val x = lerp(startX, 0f, drawer)
+                    val y = lerp(startY, 0f, drawer)
+                    val w = lerp(startW, screenW, drawer)
+                    val h = lerp(startH, screenH, drawer)
+                    val radius = lerp(startH / 2f, 0f, drawer)
+                    // 新内容晚于容器启动（约 90ms 后）再淡入，避免文字先于框出现
+                    val contentAlpha = ((drawer - 0.22f) / 0.45f).coerceIn(0f, 1f)
+
+                    Box(
+                        Modifier
+                            .offset { IntOffset(x.roundToInt(), y.roundToInt()) }
+                            .size(
+                                width = with(density) { w.toDp() },
+                                height = with(density) { h.toDp() },
+                            )
+                            .clip(RoundedCornerShape(with(density) { radius.toDp() }))
+                            .background(scheme.surfaceContainer)
+                    ) {
+                        // 内容保持全屏坐标系，只被外层容器裁剪，不随容器拉伸变形
+                        Box(
+                            Modifier
+                                .requiredSize(boxW, boxH)
+                                .offset { IntOffset((-x).roundToInt(), (-y).roundToInt()) }
+                                .graphicsLayer { alpha = contentAlpha }
+                        ) {
+                            TimetableScreen(
+                                courses = courses,
+                                currentWeek = vm.currentWeek(),
+                                onBack = { closeTimetable() },
+                            )
+                        }
+                    }
                 }
             }
 
