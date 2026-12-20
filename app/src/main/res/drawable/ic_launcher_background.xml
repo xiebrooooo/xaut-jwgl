@@ -1,13 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 自适应图标背景：同色相两阶，120° 柔和渐变 -->
+<!-- 黑白校徽图标：白色底 + 官方校徽黑色前景 -->
 <layer-list xmlns:android="http://schemas.android.com/apk/res/android">
     <item>
         <shape android:shape="rectangle">
-            <gradient
-                android:angle="120"
-                android:startColor="#1E6FD9"
-                android:endColor="#3D9BFF"
-                android:type="linear" />
+            <solid android:color="#FFFFFF" />
         </shape>
     </item>
 </layer-list>
