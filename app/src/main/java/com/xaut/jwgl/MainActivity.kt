@@ -12,7 +12,6 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutLinearInEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -208,12 +207,13 @@ private fun MainScaffold(vm: MainViewModel) {
     val drawerProgress = remember { Animatable(0f) }
     val backScope = rememberCoroutineScope()
     var previewTab by remember { mutableStateOf(MainTab.Home) }
-    // 四个 Tab 页面预先横向排好，页码位置跟随底部导航选中项做弹簧滑动（与导航指示条同一套弹簧）
+    // 四个 Tab 页面预先横向排好，页码位置跟随底部导航选中项平滑滑动（缓动无回弹，一次到位）
     val pageOffset = remember { Animatable(tab.itemIndex.toFloat()) }
     LaunchedEffect(tab) {
         pageOffset.animateTo(
             targetValue = tab.itemIndex.toFloat(),
-            animationSpec = spring(dampingRatio = 0.7f, stiffness = 246.74f),
+            // 不用欠阻尼弹簧：目标位置不越界、不回弹
+            animationSpec = tween(300, easing = FastOutSlowInEasing),
         )
     }
 
