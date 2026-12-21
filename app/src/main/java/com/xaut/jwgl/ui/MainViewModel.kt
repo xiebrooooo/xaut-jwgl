@@ -12,11 +12,11 @@ import com.xaut.jwgl.data.GradeSummary
 import com.xaut.jwgl.data.JwglException
 import com.xaut.jwgl.data.SessionExpiredException
 import com.xaut.jwgl.data.UpdateInfo
-import kotlinx.coroutines.Job
+import com.xaut.jwgl.data.UpdateTaskStore
+import com.xaut.jwgl.update.UpdateDownloadService
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
-import java.io.File
 import java.time.LocalDate
 
 /** 界面当前处于哪个阶段。 */
@@ -57,7 +57,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         private set
     var pendingInstallPath by mutableStateOf<String?>(null)
         private set
-    private var downloadJob: Job? = null
 
     /** 预填上次登录的学号和密码（加密保存在本机），方便直接再登录。 */
     var prefilledAccount by mutableStateOf("")
@@ -66,6 +65,44 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         private set
 
     init {
+        UpdateTaskStore.init(application)
+        // 从后台服务/落盘状态恢复下载进度与待安装包（切后台、Activity 重建都不重置）
+        updateDownloading = UpdateTaskStore.downloading.value
+        updateProgress.value = UpdateTaskStore.progress.value
+        pendingInstallPath = UpdateTaskStore.pendingInstallPath.value
+        if (updateDownloading) availableUpdate = UpdateTaskStore.activeUpdate.value
+
+        viewModelScope.launch {
+            UpdateTaskStore.downloading.collect { downloading ->
+                updateDownloading = downloading
+                if (downloading) {
+                    UpdateTaskStore.activeUpdate.value?.let { availableUpdate = it }
+                }
+            }
+        }
+        viewModelScope.launch {
+            UpdateTaskStore.progress.collect { updateProgress.value = it }
+        }
+        viewModelScope.launch {
+            UpdateTaskStore.pendingInstallPath.collect { pendingInstallPath = it }
+        }
+        viewModelScope.launch {
+            UpdateTaskStore.events.collect { event ->
+                when (event) {
+                    is UpdateTaskStore.Event.Completed -> {
+                        availableUpdate = null
+                        message = "安装包已保存到 updates/${event.fileName}（应用专属目录）"
+                    }
+                    is UpdateTaskStore.Event.Failed -> {
+                        message = "下载失败：${event.message}"
+                    }
+                    UpdateTaskStore.Event.Cancelled -> {
+                        message = "已取消下载"
+                    }
+                }
+            }
+        }
+
         prefilledAccount = repo.savedAccount().orEmpty()
         prefilledPassword = repo.savedPassword().orEmpty()
         viewModelScope.launch {
@@ -177,46 +214,27 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    /** 应用内下载更新：32 线程分段、自动选源、SHA-256 校验，完成后交给系统安装器。 */
+    /** 应用内下载更新：交给前台服务执行，切到后台/划掉界面也能继续并保留进度。 */
     fun startUpdateDownload(update: UpdateInfo) {
-        if (updateDownloading) return
+        if (UpdateTaskStore.downloading.value || updateDownloading) return
         val app = getApplication<Application>()
-        val dir = app.getExternalFilesDir("updates") ?: File(app.filesDir, "updates")
-        val dest = File(dir, "xaut-jwgl-v${update.version}.apk")
-        // 清理之前版本留下的安装包，只保留本次要下载的文件
-        dir.listFiles()?.forEach { f ->
-            if (f.isFile && f.name.endsWith(".apk") && f.name != dest.name) f.delete()
-        }
+        UpdateTaskStore.saveActive(app, update)
+        availableUpdate = update
         updateDownloading = true
         updateProgress.value = 0f
-        downloadJob = viewModelScope.launch {
-            repo.downloadUpdate(update, dest) { p -> updateProgress.value = p }.fold(
-                onSuccess = { file ->
-                    updateDownloading = false
-                    availableUpdate = null
-                    updateProgress.value = 1f
-                    pendingInstallPath = file.absolutePath
-                    // 明确告知保存位置；文件保留到下次更新时自动清理
-                    message = "安装包已保存到 ${file.parentFile?.name}/${file.name}（应用专属目录）"
-                },
-                onFailure = { e ->
-                    updateDownloading = false
-                    message = if (e is kotlinx.coroutines.CancellationException) {
-                        "已取消下载"
-                    } else {
-                        "下载失败：${e.message ?: e.javaClass.simpleName}"
-                    }
-                },
-            )
+        UpdateTaskStore.downloading.value = true
+        UpdateTaskStore.progress.value = 0f
+        runCatching { UpdateDownloadService.start(app) }.onFailure { e ->
+            UpdateTaskStore.downloading.value = false
+            updateDownloading = false
+            UpdateTaskStore.clearActive(app)
+            message = "下载失败：${e.message ?: e.javaClass.simpleName}"
         }
     }
 
     fun cancelUpdateDownload() {
-        downloadJob?.cancel()
-        downloadJob = null
-        updateDownloading = false
-        updateProgress.value = 0f
-        message = "已取消下载"
+        val app = getApplication<Application>()
+        UpdateDownloadService.cancel(app)
     }
 
     fun dismissUpdate() {
@@ -225,7 +243,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun consumePendingInstall() {
-        pendingInstallPath = null
+        UpdateTaskStore.consumePendingInstall(getApplication())
     }
 
     fun notifyInstallPermission() {

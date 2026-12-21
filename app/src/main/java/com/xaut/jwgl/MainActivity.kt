@@ -1,14 +1,19 @@
 package com.xaut.jwgl
 
+import android.Manifest
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.PredictiveBackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutLinearInEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -66,6 +71,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.xaut.jwgl.data.UpdateDownloader
+import com.xaut.jwgl.data.UpdateInfo
 import com.xaut.jwgl.ui.LoginScreen
 import com.xaut.jwgl.ui.MainViewModel
 import com.xaut.jwgl.ui.Screen
@@ -169,6 +175,24 @@ private fun MainScaffold(vm: MainViewModel) {
         }.getOrNull().orEmpty()
     }
     val updateProgress by vm.updateProgress.collectAsState()
+    // 下载更新时申请通知权限，便于后台下载时在通知栏显示进度
+    var pendingUpdateStart by remember { mutableStateOf<UpdateInfo?>(null) }
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) {
+        pendingUpdateStart?.let { vm.startUpdateDownload(it) }
+        pendingUpdateStart = null
+    }
+    val startUpdateWithPermission: (UpdateInfo) -> Unit = { update ->
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            appContext.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            pendingUpdateStart = update
+            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        } else {
+            vm.startUpdateDownload(update)
+        }
+    }
 
     // 打开 App 进入主界面时静默检查一次 GitHub 更新（有新版本才弹窗）
     LaunchedEffect(Unit) { vm.checkUpdate(versionName, silent = true) }
@@ -189,6 +213,8 @@ private fun MainScaffold(vm: MainViewModel) {
     }
     LaunchedEffect(vm.pendingInstallPath) {
         val path = vm.pendingInstallPath ?: return@LaunchedEffect
+        // 只有前台才自动调起安装器；后台下载完成时由通知提示，回到 App 后再安装
+        if (!lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) return@LaunchedEffect
         if (installApk(appContext, path)) {
             vm.consumePendingInstall()
         } else {
@@ -545,7 +571,7 @@ private fun MainScaffold(vm: MainViewModel) {
                                 Text("稍后", style = MiuixTheme.textStyles.button, color = scheme.onSecondaryVariant)
                             }
                             Button(
-                                onClick = { vm.startUpdateDownload(update) },
+                                onClick = { startUpdateWithPermission(update) },
                                 modifier = Modifier.weight(1f),
                                 colors = ButtonDefaults.buttonColorsPrimary(),
                             ) {
