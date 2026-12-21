@@ -14,15 +14,23 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.SharedTransitionLayout
+import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutLinearInEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -61,6 +69,7 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.PathParser
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
@@ -226,13 +235,10 @@ private fun MainScaffold(vm: MainViewModel) {
 
     var tab by remember { mutableStateOf(MainTab.Home) }
     var showTimetable by remember { mutableStateOf(false) }
-    // 首页右上角「周课表」入口在根布局里的位置，用作容器变换的起点
-    var timetableAnchor by remember { mutableStateOf(Rect.Zero) }
 
-    // 底栏 Tab 的返回栈 + 预测性返回手势进度 + 周课表容器变换进度（0=缩在按钮里，1=全屏）
+    // 底栏 Tab 的返回栈 + 预测性返回手势进度
     val tabStack = remember { mutableStateListOf<MainTab>() }
     val backProgress = remember { Animatable(0f) }
-    val drawerProgress = remember { Animatable(0f) }
     val backScope = rememberCoroutineScope()
     var previewTab by remember { mutableStateOf(MainTab.Home) }
     // 完全按 KernelSU：HorizontalPager + beyondViewportPageCount 预组合全部 4 页，
@@ -252,23 +258,7 @@ private fun MainScaffold(vm: MainViewModel) {
         }
     }
 
-    val openTimetable: () -> Unit = {
-        if (!showTimetable) {
-            showTimetable = true
-            backScope.launch {
-                drawerProgress.snapTo(0f)
-                drawerProgress.animateTo(1f, tween(400, easing = FastOutSlowInEasing))
-            }
-        }
-    }
-    val closeTimetable: () -> Unit = {
-        if (showTimetable) {
-            backScope.launch {
-                drawerProgress.animateTo(0f, tween(260, easing = FastOutLinearInEasing))
-                showTimetable = false
-            }
-        }
-    }
+    val openTimetable: () -> Unit = { showTimetable = true }
 
     // 记录内容区时先铺页面底色，保证玻璃采样到的是不透明内容
     val backdrop = rememberLayerBackdrop(backgroundColor = scheme.surface)
@@ -297,7 +287,7 @@ private fun MainScaffold(vm: MainViewModel) {
     }
 
     // 渲染指定 Tab 页面（当前页面和预测性返回预览都复用它）
-    val renderScreen: @Composable (MainTab) -> Unit = { renderTab ->
+    val renderScreen: @Composable (MainTab, SharedTransitionScope) -> Unit = { renderTab, sharedScope ->
         when (renderTab) {
             MainTab.Home -> HomeScreen(
                 courses = courses,
@@ -306,7 +296,8 @@ private fun MainScaffold(vm: MainViewModel) {
                 semester = semester,
                 currentWeek = vm.currentWeek(),
                 onOpenTimetable = openTimetable,
-                onTimetableAnchor = { timetableAnchor = it },
+                showTimetable = showTimetable,
+                sharedTransitionScope = sharedScope,
             )
             MainTab.Grades -> GradesScreen(grades = grades, summary = summary)
             MainTab.Exams -> ExamsScreen(exams = exams)
@@ -339,21 +330,14 @@ private fun MainScaffold(vm: MainViewModel) {
         vm.dismissMessage()
     }
 
-    // 预测性返回：周课表按手势缩回右上角按钮露出首页；Tab 切换缩放淡出露出上一页
+    // 预测性返回：周课表弹层返回时关闭露出首页；Tab 切换缩放淡出露出上一页
     val hasBackTarget = showTimetable || tabStack.isNotEmpty() || tab != MainTab.Home
     PredictiveBackHandler(enabled = hasBackTarget) { progress ->
         if (showTimetable) {
             try {
-                // 手势进度 0→1 对应课表从全屏缩回按钮，底层露出首页
-                progress.collect { event ->
-                    drawerProgress.snapTo((1f - event.progress).coerceIn(0f, 1f))
-                }
-                drawerProgress.animateTo(0f, tween(260, easing = FastOutLinearInEasing))
+                progress.collect { }
                 showTimetable = false
             } catch (e: CancellationException) {
-                backScope.launch {
-                    drawerProgress.animateTo(1f, tween(180, easing = FastOutSlowInEasing))
-                }
                 throw e
             }
         } else {
@@ -376,18 +360,19 @@ private fun MainScaffold(vm: MainViewModel) {
         }
     }
 
-    Scaffold(
-        containerColor = scheme.surface,
-        contentWindowInsets = WindowInsets(0, 0, 0, 0),
-        snackbarHost = {
-            Box(Modifier.padding(bottom = 84.dp)) {
-                SnackbarHost(snackbar)
-            }
-        },
-    ) { _ ->
+    SharedTransitionLayout {
+        val sharedScope: SharedTransitionScope = this
+        Scaffold(
+            containerColor = scheme.surface,
+            contentWindowInsets = WindowInsets(0, 0, 0, 0),
+            snackbarHost = {
+                Box(Modifier.padding(bottom = 84.dp)) {
+                    SnackbarHost(snackbar)
+                }
+            },
+        ) { _ ->
         Box(Modifier.fillMaxSize().background(scheme.surface)) {
             val p = backProgress.value
-            val drawer = drawerProgress.value
 
             // 预测性返回：底层预览目标 Tab（不参与 backdrop 录制）
             if (!showTimetable && p > 0.001f) {
@@ -401,7 +386,7 @@ private fun MainScaffold(vm: MainViewModel) {
                             alpha = p.coerceIn(0f, 1f)
                         }
                 ) {
-                    renderScreen(previewTab)
+                    renderScreen(previewTab, sharedScope)
                 }
             }
 
@@ -439,7 +424,7 @@ private fun MainScaffold(vm: MainViewModel) {
                         flingBehavior = pagerFlingBehavior,
                     ) { pageIndex ->
                         Box(Modifier.fillMaxSize()) {
-                            renderScreen(MainTab.values()[pageIndex])
+                            renderScreen(MainTab.values()[pageIndex], sharedScope)
                         }
                     }
                 }
@@ -484,51 +469,38 @@ private fun MainScaffold(vm: MainViewModel) {
                 }
             }
 
-            // 周课表容器变换：从右上角「周课表」椭球按钮的位置和圆角出发，逐渐放大到全屏
-            if (showTimetable || drawer > 0.001f) {
-                BoxWithConstraints(Modifier.fillMaxSize()) {
-                    val density = LocalDensity.current
-                    val boxW = maxWidth
-                    val boxH = maxHeight
-                    val screenW = with(density) { boxW.toPx() }
-                    val screenH = with(density) { boxH.toPx() }
-                    val hasAnchor = timetableAnchor.width > 0f && timetableAnchor.height > 0f
-                    val startX = if (hasAnchor) timetableAnchor.left.coerceIn(0f, screenW) else screenW * 0.65f
-                    val startY = if (hasAnchor) timetableAnchor.top.coerceIn(0f, screenH) else with(density) { 80.dp.toPx() }
-                    val startW = if (hasAnchor) timetableAnchor.width.coerceIn(1f, screenW) else with(density) { 96.dp.toPx() }
-                    val startH = if (hasAnchor) timetableAnchor.height.coerceIn(1f, screenH) else with(density) { 40.dp.toPx() }
-
-                    val x = lerp(startX, 0f, drawer)
-                    val y = lerp(startY, 0f, drawer)
-                    val w = lerp(startW, screenW, drawer)
-                    val h = lerp(startH, screenH, drawer)
-                    val radius = lerp(startH / 2f, 0f, drawer)
-                    // 新内容晚于容器启动（约 90ms 后）再淡入，避免文字先于框出现
-                    val contentAlpha = ((drawer - 0.22f) / 0.45f).coerceIn(0f, 1f)
-
-                    Box(
+            // 周课表：SharedTransitionLayout + sharedBounds（同一个 key 连接右上角入口与整页）+ AnimatedVisibility 淡入淡出
+            AnimatedVisibility(
+                visible = showTimetable,
+                enter = EnterTransition.None,
+                exit = ExitTransition.None,
+            ) {
+                Box(
+                    with(sharedScope) {
                         Modifier
-                            .offset { IntOffset(x.roundToInt(), y.roundToInt()) }
-                            .size(
-                                width = with(density) { w.toDp() },
-                                height = with(density) { h.toDp() },
+                            .fillMaxSize()
+                            .sharedBounds(
+                                sharedContentState = rememberSharedContentState(key = "timetable"),
+                                animatedVisibilityScope = this@AnimatedVisibility,
+                                boundsTransform = { _, _ ->
+                                    tween(durationMillis = 420, easing = FastOutSlowInEasing)
+                                },
+                                resizeMode = SharedTransitionScope.ResizeMode.RemeasureToBounds,
+                                clipInOverlayDuringTransition = OverlayClip(RoundedCornerShape(28.dp)),
                             )
-                            .clip(RoundedCornerShape(with(density) { radius.toDp() }))
-                            .background(scheme.surfaceContainer)
+                    }.background(scheme.surface)
+                ) {
+                    // 内容延迟 90ms 淡入，退出 130ms 淡出
+                    AnimatedVisibility(
+                        visible = showTimetable,
+                        enter = fadeIn(tween(200, delayMillis = 90)),
+                        exit = fadeOut(tween(130)),
                     ) {
-                        // 内容保持全屏坐标系，只被外层容器裁剪，不随容器拉伸变形
-                        Box(
-                            Modifier
-                                .requiredSize(boxW, boxH)
-                                .offset { IntOffset((-x).roundToInt(), (-y).roundToInt()) }
-                                .graphicsLayer { alpha = contentAlpha }
-                        ) {
-                            TimetableScreen(
-                                courses = courses,
-                                currentWeek = vm.currentWeek(),
-                                onBack = { closeTimetable() },
-                            )
-                        }
+                        TimetableScreen(
+                            courses = courses,
+                            currentWeek = vm.currentWeek(),
+                            onBack = { showTimetable = false },
+                        )
                     }
                 }
             }
@@ -588,6 +560,7 @@ private fun MainScaffold(vm: MainViewModel) {
                     }
                 }
             }
+        }
         }
     }
 }

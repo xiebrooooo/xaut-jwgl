@@ -1,5 +1,11 @@
 package com.xaut.jwgl.ui.home
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.SharedTransitionScope
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -27,9 +33,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.layout.boundsInRoot
-import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.xaut.jwgl.data.Course
@@ -67,7 +70,8 @@ fun HomeScreen(
     semester: String,
     currentWeek: Int,
     onOpenTimetable: () -> Unit,
-    onTimetableAnchor: (Rect) -> Unit = {},
+    showTimetable: Boolean,
+    sharedTransitionScope: SharedTransitionScope,
 ) {
     val scheme = MiuixTheme.colorScheme
     val today = LocalDate.now().dayOfWeek.value
@@ -114,29 +118,26 @@ fun HomeScreen(
                     maxLines = 1,
                 )
                 Spacer(Modifier.weight(1f))
-                // 右上角小入口：周课表
-                Row(
-                    Modifier
-                        .onGloballyPositioned { onTimetableAnchor(it.boundsInRoot()) }
-                        .clip(RoundedCornerShape(50))
-                        .background(scheme.surfaceContainer)
-                        .clickable(onClick = onOpenTimetable)
-                        .padding(horizontal = 10.dp, vertical = 9.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Icon(
-                        painter = rememberSymbolPainter(MiuixIcons.Symbol.BookCourseSchedule, defaultSize = 16.dp),
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp),
-                        tint = scheme.onSurface,
-                    )
-                    Spacer(Modifier.width(3.dp))
-                    Text(
-                        "周课表",
-                        style = MiuixTheme.textStyles.footnote1,
-                        color = scheme.onSurface,
-                        maxLines = 1,
-                    )
+                // 右上角小入口：周课表（SharedTransition 起点，同一个 key 连接展开后的整页）
+                with(sharedTransitionScope) {
+                    AnimatedVisibility(
+                        visible = !showTimetable,
+                        enter = EnterTransition.None,
+                        exit = ExitTransition.None,
+                    ) {
+                        TimetableEntryPill(
+                            modifier = Modifier.sharedBounds(
+                                sharedContentState = rememberSharedContentState(key = "timetable"),
+                                animatedVisibilityScope = this@AnimatedVisibility,
+                                boundsTransform = { _, _ ->
+                                    tween(durationMillis = 420, easing = FastOutSlowInEasing)
+                                },
+                                resizeMode = SharedTransitionScope.ResizeMode.RemeasureToBounds,
+                                clipInOverlayDuringTransition = OverlayClip(RoundedCornerShape(28.dp)),
+                            ),
+                            onClick = onOpenTimetable,
+                        )
+                    }
                 }
             }
             Spacer(Modifier.height(4.dp))
@@ -341,5 +342,36 @@ private fun EmptyCard() {
                 color = scheme.onSurfaceVariantSummary,
             )
         }
+    }
+}
+
+/** 周课表入口胶囊；首页按钮和 GlassTransformPopup 展开/收起动画共用同一外观。 */
+@Composable
+fun TimetableEntryPill(
+    modifier: Modifier = Modifier,
+    onClick: (() -> Unit)? = null,
+) {
+    val scheme = MiuixTheme.colorScheme
+    Row(
+        modifier
+            .clip(RoundedCornerShape(50))
+            .background(scheme.surfaceContainer)
+            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+            .padding(horizontal = 10.dp, vertical = 9.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(
+            painter = rememberSymbolPainter(MiuixIcons.Symbol.BookCourseSchedule, defaultSize = 16.dp),
+            contentDescription = null,
+            modifier = Modifier.size(16.dp),
+            tint = scheme.onSurface,
+        )
+        Spacer(Modifier.width(3.dp))
+        Text(
+            "周课表",
+            style = MiuixTheme.textStyles.footnote1,
+            color = scheme.onSurface,
+            maxLines = 1,
+        )
     }
 }
