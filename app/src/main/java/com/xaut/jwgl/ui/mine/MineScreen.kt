@@ -1,5 +1,8 @@
 package com.xaut.jwgl.ui.mine
 
+import android.os.Build
+import android.view.HapticFeedbackConstants
+import android.view.View
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -23,8 +26,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import top.yukonga.miuix.kmp.basic.BasicComponent
@@ -66,8 +68,8 @@ fun MineScreen(
     onLogout: () -> Unit,
 ) {
     val scheme = MiuixTheme.colorScheme
-    // 滚轮每换一格给一次系统触感反馈
-    val haptic = LocalHapticFeedback.current
+    // 滚轮每换一格给一次系统最强级别的触感反馈（跟随系统触感强度设置）
+    val view = LocalView.current
     var showDateSheet by remember { mutableStateOf(false) }
     var showLogout by remember { mutableStateOf(false) }
 
@@ -249,7 +251,7 @@ fun MineScreen(
                 NumberPicker(
                     value = pickYear,
                     onValueChange = { year ->
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        performStrongHaptic(view)
                         pickYear = year
                         val maxDay = YearMonth.of(year, pickMonth).lengthOfMonth()
                         if (pickDay > maxDay) pickDay = maxDay
@@ -263,7 +265,7 @@ fun MineScreen(
                 NumberPicker(
                     value = pickMonth,
                     onValueChange = { month ->
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        performStrongHaptic(view)
                         pickMonth = month
                         val maxDay = YearMonth.of(pickYear, month).lengthOfMonth()
                         if (pickDay > maxDay) pickDay = maxDay
@@ -277,7 +279,7 @@ fun MineScreen(
                 NumberPicker(
                     value = safeDay,
                     onValueChange = { day ->
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        performStrongHaptic(view)
                         pickDay = day
                     },
                     range = 1..daysInMonth,
@@ -333,5 +335,16 @@ fun MineScreen(
                 Text("退出", style = MiuixTheme.textStyles.button, color = scheme.onPrimary)
             }
         }
+    }
+}
+
+/** 系统最强确认触感（API 30+ CONFIRM），旧系统回退到长按触感；遵循系统触感反馈开关与强度。 */
+private fun performStrongHaptic(view: View) {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+        if (!view.performHapticFeedback(HapticFeedbackConstants.CONFIRM)) {
+            view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+        }
+    } else {
+        view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
     }
 }

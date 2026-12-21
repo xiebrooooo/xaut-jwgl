@@ -9,16 +9,11 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutLinearInEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -27,6 +22,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -35,6 +31,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -49,6 +47,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathFillType
@@ -209,6 +208,14 @@ private fun MainScaffold(vm: MainViewModel) {
     val drawerProgress = remember { Animatable(0f) }
     val backScope = rememberCoroutineScope()
     var previewTab by remember { mutableStateOf(MainTab.Home) }
+    // 四个 Tab 页面预先横向排好，页码位置跟随底部导航选中项做弹簧滑动（与导航指示条同一套弹簧）
+    val pageOffset = remember { Animatable(tab.itemIndex.toFloat()) }
+    LaunchedEffect(tab) {
+        pageOffset.animateTo(
+            targetValue = tab.itemIndex.toFloat(),
+            animationSpec = spring(dampingRatio = 0.7f, stiffness = 246.74f),
+        )
+    }
 
     val openTimetable: () -> Unit = {
         if (!showTimetable) {
@@ -379,27 +386,27 @@ private fun MainScaffold(vm: MainViewModel) {
                     }
             ) {
                 // 只记录页面内容，不包含导航栏自己（导航要采样它，包含自己会形成渲染循环）
-                Box(Modifier.fillMaxSize().layerBackdrop(backdrop)) {
-                    // Tab 切换按导航顺序左右滑动：去右侧 Tab 新页从右入、旧页向左出，反之亦然
-                    AnimatedContent(
-                        targetState = tab,
-                        modifier = Modifier.fillMaxSize(),
-                        transitionSpec = {
-                            val forward = targetState.itemIndex > initialState.itemIndex
-                            val enter = slideInHorizontally(
-                                animationSpec = tween(320, easing = FastOutSlowInEasing),
-                            ) { fullWidth -> if (forward) fullWidth else -fullWidth } +
-                                fadeIn(tween(200, delayMillis = 40))
-                            val exit = slideOutHorizontally(
-                                animationSpec = tween(260, easing = FastOutLinearInEasing),
-                            ) { fullWidth -> if (forward) -fullWidth else fullWidth } +
-                                fadeOut(tween(220))
-                            enter togetherWith exit
-                        },
-                        label = "tabSlide",
-                    ) { targetTab ->
-                        Box(Modifier.fillMaxSize()) {
-                            renderScreen(targetTab)
+                // 四个页面一次全部渲染，左右并排；切换时整排跟随导航滑块进度快速划过中间页
+                Box(Modifier.fillMaxSize().layerBackdrop(backdrop).clipToBounds()) {
+                    BoxWithConstraints(Modifier.fillMaxSize()) {
+                        val pageWidth = maxWidth
+                        val pageWidthPx = with(LocalDensity.current) { pageWidth.toPx() }
+                        // unbounded + Start：让 4 屏宽的 Row 从屏幕左侧开始摆放；requiredWidth 会把超宽内容居中导致错位
+                        Box(Modifier.fillMaxSize().wrapContentWidth(Alignment.Start, unbounded = true)) {
+                            Row(
+                                Modifier
+                                    .width(pageWidth * MainTab.values().size)
+                                    .fillMaxHeight()
+                                    .offset {
+                                        IntOffset(-(pageOffset.value * pageWidthPx).roundToInt(), 0)
+                                    }
+                            ) {
+                                for (pageTab in MainTab.values()) {
+                                    Box(Modifier.width(pageWidth).fillMaxHeight()) {
+                                        renderScreen(pageTab)
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -424,11 +431,11 @@ private fun MainScaffold(vm: MainViewModel) {
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .padding(horizontal = 12.dp),
-                    // 更通透的玻璃材质：折射/高光更强、底色混入更少，背景模糊更明显
+                    // 更通透的玻璃材质；背景模糊用默认 20dp，滑动时减少每帧着色器开销
                     style = GlassStyles.BionicMediumRegular,
                     material = GlassMaterials.puredThinGlass(
                         isDark = scheme.background.luminance() < 0.5f,
-                    ).copy(blurRadius = 32.dp),
+                    ),
                     selectedColor = scheme.onSurface,
                     indicatorColor = scheme.primary.copy(alpha = 0.12f),
                 )
