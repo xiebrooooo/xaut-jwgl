@@ -26,7 +26,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -35,8 +34,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.wrapContentWidth
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -233,14 +232,20 @@ private fun MainScaffold(vm: MainViewModel) {
     val drawerProgress = remember { Animatable(0f) }
     val backScope = rememberCoroutineScope()
     var previewTab by remember { mutableStateOf(MainTab.Home) }
-    // 四个 Tab 页面预先横向排好，页码位置跟随底部导航选中项平滑滑动（缓动无回弹，一次到位）
-    val pageOffset = remember { Animatable(tab.itemIndex.toFloat()) }
+    // 与 KernelSU 相同：HorizontalPager + beyondViewportPageCount 预组合全部 4 页，切页只滚动 Pager
+    val pagerState = rememberPagerState(
+        initialPage = tab.itemIndex,
+        pageCount = { MainTab.values().size },
+    )
     LaunchedEffect(tab) {
-        pageOffset.animateTo(
-            targetValue = tab.itemIndex.toFloat(),
-            // 不用欠阻尼弹簧：目标位置不越界、不回弹
-            animationSpec = tween(300, easing = FastOutSlowInEasing),
-        )
+        val target = tab.itemIndex
+        if (pagerState.currentPage != target || pagerState.currentPageOffsetFraction != 0f) {
+            pagerState.animateScrollToPage(
+                page = target,
+                // 缓动无回弹，一次滑到准确位置
+                animationSpec = tween(300, easing = FastOutSlowInEasing),
+            )
+        }
     }
 
     val openTimetable: () -> Unit = {
@@ -396,43 +401,39 @@ private fun MainScaffold(vm: MainViewModel) {
             }
 
             // 当前页面 + 玻璃导航 + 加载条：Tab 预测性返回时跟着手势缩放、右移、淡出
+            // 注意：平时不加 graphicsLayer，避免整屏内容多一层离屏合成导致滑动/玻璃着色器掉帧
+            val predictiveActive = !showTimetable && p > 0.001f
             Box(
                 Modifier
                     .fillMaxSize()
-                    .graphicsLayer {
-                        if (!showTimetable && p > 0.001f) {
-                            val scale = 1f - 0.06f * p
-                            scaleX = scale
-                            scaleY = scale
-                            translationX = size.width * 0.16f * p
-                            alpha = 1f - 0.18f * p
-                            shape = RoundedCornerShape(16.dp)
-                            clip = true
+                    .then(
+                        if (predictiveActive) {
+                            Modifier.graphicsLayer {
+                                val scale = 1f - 0.06f * p
+                                scaleX = scale
+                                scaleY = scale
+                                translationX = size.width * 0.16f * p
+                                alpha = 1f - 0.18f * p
+                                shape = RoundedCornerShape(16.dp)
+                                clip = true
+                            }
+                        } else {
+                            Modifier
                         }
-                    }
+                    )
             ) {
                 // 只记录页面内容，不包含导航栏自己（导航要采样它，包含自己会形成渲染循环）
-                // 四个页面一次全部渲染，左右并排；切换时整排跟随导航滑块进度快速划过中间页
-                Box(Modifier.fillMaxSize().layerBackdrop(backdrop).clipToBounds()) {
-                    BoxWithConstraints(Modifier.fillMaxSize()) {
-                        val pageWidth = maxWidth
-                        val pageWidthPx = with(LocalDensity.current) { pageWidth.toPx() }
-                        // unbounded + Start：让 4 屏宽的 Row 从屏幕左侧开始摆放；requiredWidth 会把超宽内容居中导致错位
-                        Box(Modifier.fillMaxSize().wrapContentWidth(Alignment.Start, unbounded = true)) {
-                            Row(
-                                Modifier
-                                    .width(pageWidth * MainTab.values().size)
-                                    .fillMaxHeight()
-                                    .offset {
-                                        IntOffset(-(pageOffset.value * pageWidthPx).roundToInt(), 0)
-                                    }
-                            ) {
-                                for (pageTab in MainTab.values()) {
-                                    Box(Modifier.width(pageWidth).fillMaxHeight()) {
-                                        renderScreen(pageTab)
-                                    }
-                                }
-                            }
+                // 四个页面一次全部预组合，切换时 Pager 滚动经过中间页
+                Box(Modifier.fillMaxSize().layerBackdrop(backdrop)) {
+                    HorizontalPager(
+                        state = pagerState,
+                        modifier = Modifier.fillMaxSize(),
+                        beyondViewportPageCount = MainTab.values().size - 1,
+                        overscrollEffect = null,
+                        userScrollEnabled = false,
+                    ) { pageIndex ->
+                        Box(Modifier.fillMaxSize()) {
+                            renderScreen(MainTab.values()[pageIndex])
                         }
                     }
                 }
