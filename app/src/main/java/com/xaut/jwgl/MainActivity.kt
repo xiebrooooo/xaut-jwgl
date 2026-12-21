@@ -35,6 +35,7 @@ import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.PagerDefaults
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
@@ -101,6 +102,8 @@ import top.yukonga.miuix.kmp.overlay.OverlayDialog
 import top.yukonga.miuix.kmp.symbol.toImageVector
 import top.yukonga.miuix.kmp.theme.ColorSchemeMode
 import top.yukonga.miuix.kmp.theme.MiuixTheme
+import top.yukonga.miuix.kmp.utils.PagerNavigationSpringSpec
+import top.yukonga.miuix.kmp.utils.springAnimateToPage
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import java.io.File
@@ -232,19 +235,20 @@ private fun MainScaffold(vm: MainViewModel) {
     val drawerProgress = remember { Animatable(0f) }
     val backScope = rememberCoroutineScope()
     var previewTab by remember { mutableStateOf(MainTab.Home) }
-    // 与 KernelSU 相同：HorizontalPager + beyondViewportPageCount 预组合全部 4 页，切页只滚动 Pager
+    // 完全按 KernelSU：HorizontalPager + beyondViewportPageCount 预组合全部 4 页，
+    // 切页用 Miuix 的 springAnimateToPage（逐帧滚动经过中间页，不是瞬间跳页）
     val pagerState = rememberPagerState(
         initialPage = tab.itemIndex,
         pageCount = { MainTab.values().size },
     )
+    val pagerFlingBehavior = PagerDefaults.flingBehavior(
+        state = pagerState,
+        snapAnimationSpec = PagerNavigationSpringSpec,
+    )
     LaunchedEffect(tab) {
         val target = tab.itemIndex
         if (pagerState.currentPage != target || pagerState.currentPageOffsetFraction != 0f) {
-            pagerState.animateScrollToPage(
-                page = target,
-                // 缓动无回弹，一次滑到准确位置
-                animationSpec = tween(300, easing = FastOutSlowInEasing),
-            )
+            pagerState.springAnimateToPage(target)
         }
     }
 
@@ -431,6 +435,7 @@ private fun MainScaffold(vm: MainViewModel) {
                         beyondViewportPageCount = MainTab.values().size - 1,
                         overscrollEffect = null,
                         userScrollEnabled = false,
+                        flingBehavior = pagerFlingBehavior,
                     ) { pageIndex ->
                         Box(Modifier.fillMaxSize()) {
                             renderScreen(MainTab.values()[pageIndex])
