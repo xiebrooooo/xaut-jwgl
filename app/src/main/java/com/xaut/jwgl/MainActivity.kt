@@ -9,10 +9,16 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutLinearInEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -374,7 +380,28 @@ private fun MainScaffold(vm: MainViewModel) {
             ) {
                 // 只记录页面内容，不包含导航栏自己（导航要采样它，包含自己会形成渲染循环）
                 Box(Modifier.fillMaxSize().layerBackdrop(backdrop)) {
-                    renderScreen(tab)
+                    // Tab 切换按导航顺序左右滑动：去右侧 Tab 新页从右入、旧页向左出，反之亦然
+                    AnimatedContent(
+                        targetState = tab,
+                        modifier = Modifier.fillMaxSize(),
+                        transitionSpec = {
+                            val forward = targetState.itemIndex > initialState.itemIndex
+                            val enter = slideInHorizontally(
+                                animationSpec = tween(320, easing = FastOutSlowInEasing),
+                            ) { fullWidth -> if (forward) fullWidth else -fullWidth } +
+                                fadeIn(tween(200, delayMillis = 40))
+                            val exit = slideOutHorizontally(
+                                animationSpec = tween(260, easing = FastOutLinearInEasing),
+                            ) { fullWidth -> if (forward) -fullWidth else fullWidth } +
+                                fadeOut(tween(220))
+                            enter togetherWith exit
+                        },
+                        label = "tabSlide",
+                    ) { targetTab ->
+                        Box(Modifier.fillMaxSize()) {
+                            renderScreen(targetTab)
+                        }
+                    }
                 }
 
                 GlassNavigationBar(
