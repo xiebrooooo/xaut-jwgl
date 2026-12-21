@@ -328,6 +328,7 @@ private fun MainScaffold(vm: MainViewModel) {
                 checkingUpdate = vm.checkingUpdate,
                 onCheckUpdate = { vm.checkUpdate(versionName) },
                 onLogout = vm::logout,
+                pageBackdrop = backdrop,
             )
         }
     }

@@ -38,8 +38,9 @@ import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.NumberPicker
 import top.yukonga.miuix.kmp.overlay.OverlayBottomSheet
 import top.yukonga.miuix.kmp.overlay.OverlayDialog
+import top.yukonga.miuix.kmp.blur.Backdrop
+import top.yukonga.miuix.kmp.glass.GlassDropdownPreference
 import top.yukonga.miuix.kmp.preference.ArrowPreference
-import top.yukonga.miuix.kmp.preference.OverlayDropdownPreference
 import top.yukonga.miuix.kmp.preference.SwitchPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import java.time.LocalDate
@@ -66,6 +67,7 @@ fun MineScreen(
     checkingUpdate: Boolean,
     onCheckUpdate: () -> Unit,
     onLogout: () -> Unit,
+    pageBackdrop: Backdrop? = null,
 ) {
     val scheme = MiuixTheme.colorScheme
     // 滚轮每换一格给一次系统最强级别的触感反馈（跟随系统触感强度设置）
@@ -138,7 +140,8 @@ fun MineScreen(
             item(key = "term") {
                 Card(modifier = Modifier.fillMaxWidth(), insideMargin = PaddingValues(0.dp)) {
                     Column {
-                        OverlayDropdownPreference(
+                        GlassDropdownPreference(
+                            backdrop = pageBackdrop,
                             items = semesterOptions,
                             selectedIndex = selectedIndex,
                             title = "当前学期",
@@ -147,7 +150,8 @@ fun MineScreen(
                                 semesterOptions.getOrNull(index)?.let(onSelectSemester)
                             },
                         )
-                        OverlayDropdownPreference(
+                        GlassDropdownPreference(
+                            backdrop = pageBackdrop,
                             items = listOf("跟随系统", "浅色", "深色"),
                             selectedIndex = themeMode.coerceIn(0, 2),
                             title = "外观模式",
