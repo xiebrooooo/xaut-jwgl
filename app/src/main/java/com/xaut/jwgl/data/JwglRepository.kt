@@ -137,7 +137,10 @@ class JwglRepository(private val context: Context) {
     // ---- 刷新 ----
 
     suspend fun refresh(): Result<Unit> = runCatching {
-        ensureSession()
+        withAutoRelogin { refreshOnce() }
+    }
+
+    private suspend fun refreshOnce() {
         val (options, selected) = client.fetchSemesters()
         val sem = selected ?: options.firstOrNull() ?: throw JwglException("无法确定当前学期")
         _semester.value = sem
@@ -177,7 +180,10 @@ class JwglRepository(private val context: Context) {
 
     /** 切换学期：只重新拉该学期的课表和考试，成绩本身包含全部学期。 */
     suspend fun selectSemester(sem: String): Result<Unit> = runCatching {
-        ensureSession()
+        withAutoRelogin { selectSemesterOnce(sem) }
+    }
+
+    private suspend fun selectSemesterOnce(sem: String) {
         val courses = client.fetchTimetable(sem)
         val exams = client.fetchExams(sem)
         _semester.value = sem
@@ -215,5 +221,22 @@ class JwglRepository(private val context: Context) {
         val account = store.account() ?: throw JwglException("未登录")
         val password = store.password() ?: throw JwglException("未登录")
         client.login(account, password)
+    }
+
+    /**
+     * 带一次自动重登的执行：cookie 还在但服务端会话已过期时，页面会回到登录页并抛
+     * SessionExpiredException；此时直接用本机保存的账号密码重新登录并重试一次，
+     * 不把用户踢回登录页。只有保存的凭据确实失效时才向上抛出。
+     */
+    private suspend fun <T> withAutoRelogin(block: suspend () -> T): T {
+        ensureSession()
+        return try {
+            block()
+        } catch (e: SessionExpiredException) {
+            val account = store.account() ?: throw e
+            val password = store.password() ?: throw e
+            client.login(account, password)
+            block()
+        }
     }
 }
