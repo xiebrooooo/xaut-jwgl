@@ -8,6 +8,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -85,8 +86,6 @@ import top.yukonga.miuix.kmp.basic.Button
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.LinearProgressIndicator
 import top.yukonga.miuix.kmp.basic.Scaffold
-import top.yukonga.miuix.kmp.basic.SnackbarHost
-import top.yukonga.miuix.kmp.basic.SnackbarHostState
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.blur.layerBackdrop
 import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
@@ -272,7 +271,6 @@ private fun MainScaffold(vm: MainViewModel) {
 
     // 记录内容区时先铺页面底色，保证玻璃采样到的是不透明内容
     val backdrop = rememberLayerBackdrop(backgroundColor = scheme.surface)
-    val snackbar = remember { SnackbarHostState() }
 
     val courses by vm.courses.collectAsState()
     val grades by vm.grades.collectAsState()
@@ -350,7 +348,7 @@ private fun MainScaffold(vm: MainViewModel) {
 
     LaunchedEffect(message) {
         val text = message ?: return@LaunchedEffect
-        snackbar.showSnackbar(text)
+        Toast.makeText(appContext, text, Toast.LENGTH_SHORT).show()
         vm.dismissMessage()
     }
 
@@ -394,11 +392,6 @@ private fun MainScaffold(vm: MainViewModel) {
     Scaffold(
         containerColor = scheme.surface,
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
-        snackbarHost = {
-            Box(Modifier.padding(bottom = 84.dp)) {
-                SnackbarHost(snackbar)
-            }
-        },
     ) { _ ->
         Box(Modifier.fillMaxSize().background(scheme.surface)) {
             val p = backProgress.value

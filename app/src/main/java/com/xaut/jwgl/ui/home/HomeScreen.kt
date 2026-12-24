@@ -8,11 +8,14 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -90,14 +93,28 @@ fun HomeScreen(
     val dayCourses = weekCourses.filter { it.slot.weekday == selectedWeekday }
     val filtered = dayCourses.sortedBy { it.slot.startPeriod }
 
-    Column(Modifier.fillMaxSize().background(scheme.surface)) {
-        // ---- 固定头部 ----
-        Column(
-            Modifier
-                .fillMaxWidth()
-                .statusBarsPadding()
-                .padding(horizontal = 12.dp)
+    val topInset = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+
+    Box(Modifier.fillMaxSize().background(scheme.surface)) {
+        PullToRefresh(
+            isRefreshing = loading,
+            onRefresh = onRefresh,
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(top = topInset),
+            refreshTexts = listOf("下拉刷新", "松开刷新", "正在刷新…", "刷新完成"),
         ) {
+            LazyColumn(
+                Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 0.dp, bottom = 96.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                // ---- 头部放进列表：从头像/标题/周课表入口任意位置下滑都能触发刷新 ----
+                item(key = "header") {
+                    Column(
+                        Modifier
+                            .fillMaxWidth()
+                            .statusBarsPadding()
+                    ) {
             Spacer(Modifier.height(8.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 // 头像
@@ -175,20 +192,9 @@ fun HomeScreen(
                     maxLines = 1,
                 )
             }
-        }
+                    }
+                }
 
-        // ---- 课程列表：支持下拉刷新 ----
-        PullToRefresh(
-            isRefreshing = loading,
-            onRefresh = onRefresh,
-            modifier = Modifier.fillMaxSize(),
-            refreshTexts = listOf("下拉刷新", "松开刷新", "正在刷新…", "刷新完成"),
-        ) {
-        LazyColumn(
-            Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 96.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
             item(key = "section") {
                 Row(
                     Modifier.fillMaxWidth().padding(top = 2.dp, bottom = 0.dp),

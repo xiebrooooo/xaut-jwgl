@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -87,6 +88,8 @@ fun GradesScreen(
     val bySemester = remember(filtered) {
         filtered.groupBy { it.semester }.toSortedMap(compareByDescending { it })
     }
+    // 筛选/搜索卡默认藏在顶部：轻轻下拉露出，到顶后继续下拉触发刷新
+    val listState = rememberLazyListState(initialFirstVisibleItemIndex = 1)
 
     Column(Modifier.fillMaxSize().background(scheme.surface)) {
         SmallTopAppBar(title = "成绩")
@@ -98,12 +101,12 @@ fun GradesScreen(
             refreshTexts = listOf("下拉刷新", "松开刷新", "正在刷新…", "刷新完成"),
         ) {
             LazyColumn(
-                Modifier.fillMaxSize(),
+                state = listState,
+                modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 12.dp, bottom = 110.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                item(key = "summary") { SummaryCard(summary) }
-
+                // 第 0 项：默认藏在上方，往下轻划露出；到顶后继续下拉触发 PullToRefresh 刷新
                 item(key = "filters") {
                     Card(modifier = Modifier.fillMaxWidth(), insideMargin = PaddingValues(0.dp)) {
                         Column {
@@ -130,6 +133,8 @@ fun GradesScreen(
                         }
                     }
                 }
+
+                item(key = "summary") { SummaryCard(summary) }
 
                 if (grades.isEmpty()) {
                     item(key = "empty") {
