@@ -8,18 +8,23 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
-import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutLinearInEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -30,6 +35,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.requiredSize
@@ -104,6 +110,7 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.utils.PagerNavigationSpringSpec
 import top.yukonga.miuix.kmp.utils.springAnimateToPage
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.io.File
 import kotlin.math.roundToInt
@@ -296,7 +303,7 @@ private fun MainScaffold(vm: MainViewModel) {
     }
 
     // 渲染指定 Tab 页面（当前页面和预测性返回预览都复用它）
-    val renderScreen: @Composable (MainTab) -> Unit = { renderTab ->
+    val renderScreen: @Composable (MainTab, Boolean) -> Unit = { renderTab, isActivePage ->
         when (renderTab) {
             MainTab.Home -> HomeScreen(
                 courses = courses,
@@ -315,6 +322,7 @@ private fun MainScaffold(vm: MainViewModel) {
                 loading = loading,
                 onRefresh = vm::refresh,
                 pageBackdrop = backdrop,
+                active = isActivePage,
             )
             MainTab.Exams -> ExamsScreen(
                 exams = exams,
@@ -346,10 +354,20 @@ private fun MainScaffold(vm: MainViewModel) {
         }
     }
 
+    // 自定义主题 Toast：跟随 Miuix 深浅色，悬浮在底部导航上方
+    var toastText by remember { mutableStateOf("") }
+    var toastVisible by remember { mutableStateOf(false) }
     LaunchedEffect(message) {
         val text = message ?: return@LaunchedEffect
-        Toast.makeText(appContext, text, Toast.LENGTH_SHORT).show()
+        toastText = text
+        toastVisible = true
         vm.dismissMessage()
+    }
+    LaunchedEffect(toastVisible, toastText) {
+        if (toastVisible) {
+            delay(2000)
+            toastVisible = false
+        }
     }
 
     // 预测性返回：周课表按手势缩回右上角按钮露出首页；Tab 切换缩放淡出露出上一页
@@ -409,7 +427,7 @@ private fun MainScaffold(vm: MainViewModel) {
                             alpha = p.coerceIn(0f, 1f)
                         }
                 ) {
-                    renderScreen(previewTab)
+                    renderScreen(previewTab, false)
                 }
             }
 
@@ -447,7 +465,8 @@ private fun MainScaffold(vm: MainViewModel) {
                         flingBehavior = pagerFlingBehavior,
                     ) { pageIndex ->
                         Box(Modifier.fillMaxSize()) {
-                            renderScreen(MainTab.values()[pageIndex])
+                            val pageTab = MainTab.values()[pageIndex]
+                            renderScreen(pageTab, !showTimetable && pageTab == tab)
                         }
                     }
                 }
@@ -594,6 +613,30 @@ private fun MainScaffold(vm: MainViewModel) {
                             }
                         }
                     }
+                }
+            }
+
+            AnimatedVisibility(
+                visible = toastVisible,
+                enter = fadeIn(tween(150)) + slideInVertically(tween(180)) { it / 2 },
+                exit = fadeOut(tween(150)) + slideOutVertically(tween(150)) { it / 2 },
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .navigationBarsPadding()
+                    .padding(start = 24.dp, end = 24.dp, bottom = 86.dp),
+            ) {
+                Box(
+                    Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(scheme.surfaceContainer)
+                        .border(1.dp, scheme.dividerLine, RoundedCornerShape(50))
+                        .padding(horizontal = 18.dp, vertical = 10.dp)
+                ) {
+                    Text(
+                        toastText,
+                        style = MiuixTheme.textStyles.body2,
+                        color = scheme.onSurface,
+                    )
                 }
             }
         }

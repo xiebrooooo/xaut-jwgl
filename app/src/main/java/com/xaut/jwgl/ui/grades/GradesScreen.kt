@@ -16,6 +16,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -67,6 +68,7 @@ fun GradesScreen(
     loading: Boolean,
     onRefresh: () -> Unit,
     pageBackdrop: Backdrop? = null,
+    active: Boolean = true,
 ) {
     val scheme = MiuixTheme.colorScheme
     var query by remember { mutableStateOf("") }
@@ -90,6 +92,10 @@ fun GradesScreen(
     }
     // 筛选/搜索卡默认藏在顶部：轻轻下拉露出，到顶后继续下拉触发刷新
     val listState = rememberLazyListState(initialFirstVisibleItemIndex = 1)
+    // 每次从别的页面切回成绩页，都把搜索/筛选卡收回顶部，保持默认隐藏
+    LaunchedEffect(active) {
+        if (active) listState.scrollToItem(1)
+    }
 
     Column(Modifier.fillMaxSize().background(scheme.surface)) {
         SmallTopAppBar(title = "成绩")
