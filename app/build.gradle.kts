@@ -15,12 +15,14 @@ android {
         applicationId = "com.xaut.jwgl"
         minSdk = 26
         targetSdk = 36
-        versionCode = 18
-        versionName = "2.7"
+        versionCode = 19
+        versionName = "2.8"
     }
 
     buildTypes {
         release {
+            // 个人自用：release 构建复用 debug 签名，方便直接覆盖安装更新
+            signingConfig = signingConfigs.getByName("debug")
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")

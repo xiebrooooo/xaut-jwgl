@@ -65,6 +65,8 @@ class UpdateDownloader {
         update: UpdateInfo,
         dest: File,
         onProgress: (Float) -> Unit,
+        resume: Map<Int, Long> = emptyMap(),
+        onPartProgress: ((Int, Long) -> Unit)? = null,
     ): File = withContext(Dispatchers.IO) {
         val candidates = buildCandidates(update)
         if (candidates.isEmpty()) throw JwglException("下载地址为空")
@@ -110,18 +112,26 @@ class UpdateDownloader {
             .ifEmpty { candidates }
 
         var lastError: Throwable? = null
+        var currentResume = resume
         for (url in ordered) {
             try {
                 dest.parentFile?.mkdirs()
-                if (dest.exists()) dest.delete()
 
                 val probe = probes.firstOrNull { it.first == url }?.second
                     ?: runCatching { probe(url, update.size) }.getOrNull()
                 val total = probe?.total?.takeIf { it > 0 } ?: update.size
                 val useRange = probe?.supportsRange == true && total > 256 * 1024
                 if (useRange) {
-                    downloadRangeParts(url, total, dest, onProgress)
+                    // 断点续传：已有完整长度的临时文件 + 分片进度时才保留，否则从头下
+                    val canResume = currentResume.isNotEmpty() && dest.exists() && dest.length() == total
+                    if (!canResume) {
+                        if (dest.exists()) dest.delete()
+                        currentResume = emptyMap()
+                    }
+                    downloadRangeParts(url, total, dest, onProgress, currentResume, onPartProgress)
                 } else {
+                    if (dest.exists()) dest.delete()
+                    currentResume = emptyMap()
                     downloadSingle(url, total, dest, onProgress)
                 }
                 verify(dest, update)
@@ -133,6 +143,7 @@ class UpdateDownloader {
             } catch (e: Throwable) {
                 lastError = e
                 if (dest.exists()) dest.delete()
+                currentResume = emptyMap()
             }
         }
         throw JwglException("下载失败：${lastError?.message ?: "没有可用的下载源"}")
@@ -193,12 +204,18 @@ class UpdateDownloader {
         total: Long,
         dest: File,
         onProgress: (Float) -> Unit,
+        resume: Map<Int, Long> = emptyMap(),
+        onPartProgress: ((Int, Long) -> Unit)? = null,
     ) {
         RandomAccessFile(dest, "rw").use { it.setLength(total) }
         val partCount = minOf(threads.toLong(), (total + 262143) / 262144).toInt().coerceAtLeast(1)
         val partSize = (total + partCount - 1) / partCount
 
-        val partProgress = LongArray(partCount)
+        val partProgress = LongArray(partCount) { index ->
+            val start = index * partSize
+            val len = minOf(total - start, partSize).coerceAtLeast(0L)
+            (resume[index] ?: 0L).coerceIn(0L, len)
+        }
         val lock = Any()
         var lastPercent = -1
 
@@ -211,19 +228,29 @@ class UpdateDownloader {
                     lastPercent = pct
                     onProgress((sum.toFloat() / total).coerceIn(0f, 1f))
                 }
+                onPartProgress?.invoke(index, written)
             }
+        }
+
+        val initialSum = partProgress.sum()
+        if (initialSum > 0L) {
+            onProgress((initialSum.toFloat() / total).coerceIn(0f, 1f))
         }
 
         coroutineScope {
             (0 until partCount).map { index ->
                 val start = index * partSize
                 val end = minOf(total - 1, start + partSize - 1)
+                val initialWritten = partProgress[index]
                 async(Dispatchers.IO) {
+                    if (start + initialWritten > end) return@async
                     var attempt = 0
                     while (true) {
                         try {
-                            report(index, 0)
-                            downloadRange(url, start, end, dest) { written -> report(index, written) }
+                            report(index, initialWritten)
+                            downloadRange(url, start + initialWritten, end, dest) { written ->
+                                report(index, initialWritten + written)
+                            }
                             return@async
                         } catch (e: CancellationException) {
                             throw e

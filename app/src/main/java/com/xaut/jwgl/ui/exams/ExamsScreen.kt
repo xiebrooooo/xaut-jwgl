@@ -24,6 +24,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.xaut.jwgl.data.Exam
 import top.yukonga.miuix.kmp.basic.Card
+import top.yukonga.miuix.kmp.basic.PullToRefresh
 import top.yukonga.miuix.kmp.basic.SmallTopAppBar
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.theme.MiuixTheme
@@ -38,7 +39,11 @@ internal fun parseExamTime(s: String): LocalDateTime? = runCatching { LocalDateT
  * 考试页：按时间排列。最近一场未考的高亮置顶，已考完的置灰沉底。
  */
 @Composable
-fun ExamsScreen(exams: List<Exam>) {
+fun ExamsScreen(
+    exams: List<Exam>,
+    loading: Boolean,
+    onRefresh: () -> Unit,
+) {
     val scheme = MiuixTheme.colorScheme
     val now = LocalDateTime.now()
     val sorted = exams.sortedBy { parseExamTime(it.start) ?: LocalDateTime.MAX }
@@ -48,6 +53,12 @@ fun ExamsScreen(exams: List<Exam>) {
     Column(Modifier.fillMaxSize().background(scheme.surface)) {
         SmallTopAppBar(title = "考试")
 
+        PullToRefresh(
+            isRefreshing = loading,
+            onRefresh = onRefresh,
+            modifier = Modifier.fillMaxSize(),
+            refreshTexts = listOf("下拉刷新", "松开刷新", "正在刷新…", "刷新完成"),
+        ) {
         LazyColumn(
             Modifier.fillMaxSize(),
             contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 12.dp, bottom = 110.dp),
@@ -92,6 +103,7 @@ fun ExamsScreen(exams: List<Exam>) {
             }
 
             item(key = "tail") { Spacer(Modifier.height(4.dp)) }
+        }
         }
     }
 }

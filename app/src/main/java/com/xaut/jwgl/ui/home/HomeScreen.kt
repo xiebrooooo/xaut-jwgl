@@ -1,11 +1,5 @@
 package com.xaut.jwgl.ui.home
 
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.EnterTransition
-import androidx.compose.animation.ExitTransition
-import androidx.compose.animation.SharedTransitionScope
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -33,6 +27,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.xaut.jwgl.data.Course
@@ -44,6 +41,7 @@ import com.xaut.jwgl.ui.components.weekdayName
 import com.xaut.jwgl.ui.components.weeksText
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.Icon
+import top.yukonga.miuix.kmp.basic.PullToRefresh
 import top.yukonga.miuix.kmp.basic.TabRow
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.icon.MiuixIcons
@@ -69,9 +67,10 @@ fun HomeScreen(
     account: String,
     semester: String,
     currentWeek: Int,
+    loading: Boolean,
+    onRefresh: () -> Unit,
     onOpenTimetable: () -> Unit,
-    showTimetable: Boolean,
-    sharedTransitionScope: SharedTransitionScope,
+    onTimetableAnchor: (Rect) -> Unit = {},
 ) {
     val scheme = MiuixTheme.colorScheme
     val today = LocalDate.now().dayOfWeek.value
@@ -81,7 +80,12 @@ fun HomeScreen(
     var showDetail by remember { mutableStateOf(false) }
 
     val weekCourses = remember(courses, currentWeek) {
-        if (currentWeek > 0) courses.filter { currentWeek in it.weeks } else courses
+        if (currentWeek > 0) {
+            courses.filter { currentWeek in it.weeks }
+        } else {
+            // 未设置开学日期时不知道当前周，按「课程+星期+节次」去重展示，避免同一门课多周重复
+            courses.distinctBy { "${it.id}|${it.slot.weekday}|${it.slot.startPeriod}|${it.slot.endPeriod}" }
+        }
     }
     val dayCourses = weekCourses.filter { it.slot.weekday == selectedWeekday }
     val filtered = dayCourses.sortedBy { it.slot.startPeriod }
@@ -118,26 +122,29 @@ fun HomeScreen(
                     maxLines = 1,
                 )
                 Spacer(Modifier.weight(1f))
-                // 右上角小入口：周课表（SharedTransition 起点，同一个 key 连接展开后的整页）
-                with(sharedTransitionScope) {
-                    AnimatedVisibility(
-                        visible = !showTimetable,
-                        enter = EnterTransition.None,
-                        exit = ExitTransition.None,
-                    ) {
-                        TimetableEntryPill(
-                            modifier = Modifier.sharedBounds(
-                                sharedContentState = rememberSharedContentState(key = "timetable"),
-                                animatedVisibilityScope = this@AnimatedVisibility,
-                                boundsTransform = { _, _ ->
-                                    tween(durationMillis = 420, easing = FastOutSlowInEasing)
-                                },
-                                resizeMode = SharedTransitionScope.ResizeMode.RemeasureToBounds,
-                                clipInOverlayDuringTransition = OverlayClip(RoundedCornerShape(28.dp)),
-                            ),
-                            onClick = onOpenTimetable,
-                        )
-                    }
+                // 右上角小入口：周课表
+                Row(
+                    Modifier
+                        .onGloballyPositioned { onTimetableAnchor(it.boundsInRoot()) }
+                        .clip(RoundedCornerShape(50))
+                        .background(scheme.surfaceContainer)
+                        .clickable(onClick = onOpenTimetable)
+                        .padding(horizontal = 10.dp, vertical = 9.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(
+                        painter = rememberSymbolPainter(MiuixIcons.Symbol.BookCourseSchedule, defaultSize = 16.dp),
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp),
+                        tint = scheme.onSurface,
+                    )
+                    Spacer(Modifier.width(3.dp))
+                    Text(
+                        "周课表",
+                        style = MiuixTheme.textStyles.footnote1,
+                        color = scheme.onSurface,
+                        maxLines = 1,
+                    )
                 }
             }
             Spacer(Modifier.height(4.dp))
@@ -170,7 +177,13 @@ fun HomeScreen(
             }
         }
 
-        // ---- 课程列表 ----
+        // ---- 课程列表：支持下拉刷新 ----
+        PullToRefresh(
+            isRefreshing = loading,
+            onRefresh = onRefresh,
+            modifier = Modifier.fillMaxSize(),
+            refreshTexts = listOf("下拉刷新", "松开刷新", "正在刷新…", "刷新完成"),
+        ) {
         LazyColumn(
             Modifier.fillMaxSize(),
             contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 96.dp),
@@ -210,6 +223,7 @@ fun HomeScreen(
                     })
                 }
             }
+        }
         }
     }
 
@@ -342,36 +356,5 @@ private fun EmptyCard() {
                 color = scheme.onSurfaceVariantSummary,
             )
         }
-    }
-}
-
-/** 周课表入口胶囊；首页按钮和 GlassTransformPopup 展开/收起动画共用同一外观。 */
-@Composable
-fun TimetableEntryPill(
-    modifier: Modifier = Modifier,
-    onClick: (() -> Unit)? = null,
-) {
-    val scheme = MiuixTheme.colorScheme
-    Row(
-        modifier
-            .clip(RoundedCornerShape(50))
-            .background(scheme.surfaceContainer)
-            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
-            .padding(horizontal = 10.dp, vertical = 9.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Icon(
-            painter = rememberSymbolPainter(MiuixIcons.Symbol.BookCourseSchedule, defaultSize = 16.dp),
-            contentDescription = null,
-            modifier = Modifier.size(16.dp),
-            tint = scheme.onSurface,
-        )
-        Spacer(Modifier.width(3.dp))
-        Text(
-            "周课表",
-            style = MiuixTheme.textStyles.footnote1,
-            color = scheme.onSurface,
-            maxLines = 1,
-        )
     }
 }

@@ -43,8 +43,10 @@ import top.yukonga.miuix.kmp.glass.GlassDropdownPreference
 import top.yukonga.miuix.kmp.preference.ArrowPreference
 import top.yukonga.miuix.kmp.preference.SwitchPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
+import java.time.Instant
 import java.time.LocalDate
 import java.time.YearMonth
+import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
 /** 我的：账号、学期与开学日期、刷新、退出登录。 */
@@ -56,6 +58,8 @@ fun MineScreen(
     semesterOptions: List<String>,
     startDate: LocalDate?,
     currentWeek: Int,
+    loading: Boolean,
+    lastSync: Long,
     onRefresh: () -> Unit,
     onSetStartDate: (LocalDate) -> Unit,
     onSelectSemester: (String) -> Unit,
@@ -86,12 +90,21 @@ fun MineScreen(
     // 直接用原始选项：选项为空时库内会禁用该行，避免用占位项触发 onSelectSemester。
     val selectedIndex = semesterOptions.indexOf(semester)
 
+    val lastSyncText = remember(lastSync) {
+        if (lastSync <= 0L) {
+            "尚未同步"
+        } else {
+            DateTimeFormatter.ofPattern("M月d日 HH:mm")
+                .format(Instant.ofEpochMilli(lastSync).atZone(ZoneId.systemDefault()))
+        }
+    }
+
     Column(Modifier.fillMaxSize().background(scheme.surface)) {
         SmallTopAppBar(title = "我的")
 
         LazyColumn(
             Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 12.dp, bottom = 110.dp),
+            contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 12.dp, bottom = 130.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             // 账号卡
@@ -183,6 +196,7 @@ fun MineScreen(
                 Card(modifier = Modifier.fillMaxWidth(), insideMargin = PaddingValues(0.dp)) {
                     Column {
                         BasicComponent(title = "数据来源", summary = "西安理工大学教务系统")
+                        BasicComponent(title = "上次同步", summary = lastSyncText)
                         SwitchPreference(
                             checked = autoRefreshOnOpen,
                             onCheckedChange = onAutoRefreshChange,
@@ -203,27 +217,23 @@ fun MineScreen(
                             enabled = !checkingUpdate,
                             onClick = onCheckUpdate,
                         )
+                        ArrowPreference(
+                            title = "立即刷新",
+                            summary = if (loading) "正在刷新课表、成绩、考试…" else "重新拉取课表、成绩、考试",
+                            enabled = !loading,
+                            onClick = onRefresh,
+                        )
                     }
                 }
             }
 
-            // 操作
-            item(key = "actions") {
-                Column {
-                    Button(
-                        onClick = onRefresh,
-                        modifier = Modifier.fillMaxWidth(),
-                        colors = ButtonDefaults.buttonColorsPrimary(),
-                    ) {
-                        Text("立即刷新", style = MiuixTheme.textStyles.button, color = scheme.onPrimary)
-                    }
-                    Spacer(Modifier.height(12.dp))
-                    Button(
+            item(key = "logout") {
+                Card(modifier = Modifier.fillMaxWidth(), insideMargin = PaddingValues(0.dp)) {
+                    ArrowPreference(
+                        title = "退出登录",
+                        summary = "清除本机保存的账号密码和缓存",
                         onClick = { showLogout = true },
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Text("退出登录", style = MiuixTheme.textStyles.button, color = scheme.onSecondaryVariant)
-                    }
+                    )
                 }
             }
 

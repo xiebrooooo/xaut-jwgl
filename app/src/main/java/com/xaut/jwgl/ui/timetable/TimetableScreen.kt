@@ -29,6 +29,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.xaut.jwgl.data.Course
@@ -58,7 +59,7 @@ private val TIME_COL_WIDTH = 34.dp
  * 列够宽后课名可以横排换行完整显示，不再是一列竖排字加省略号。
  */
 private val DAY_COL_WIDTH = 96.dp
-private const val TOTAL_WEEKS = 20
+private const val MIN_WEEKS = 20
 
 /** 节次对应的上课时间，与教务系统一致。 */
 private val PERIOD_START = listOf(
@@ -74,7 +75,13 @@ fun TimetableScreen(
     onBack: () -> Unit,
 ) {
     val scheme = MiuixTheme.colorScheme
-    var selectedWeek by remember { mutableIntStateOf(currentWeek.takeIf { it in 1..TOTAL_WEEKS } ?: 1) }
+    // 周数按课表实际最大周次动态扩展（至少 20 周），不再写死 20 周
+    val totalWeeks = remember(courses) {
+        maxOf(MIN_WEEKS, courses.flatMap { it.weeks }.maxOrNull() ?: 0)
+    }
+    var selectedWeek by remember(totalWeeks) {
+        mutableIntStateOf(currentWeek.takeIf { it in 1..totalWeeks } ?: 1)
+    }
     var detail by remember { mutableStateOf<Course?>(null) }
     var showDetail by remember { mutableStateOf(false) }
 
@@ -127,16 +134,26 @@ fun TimetableScreen(
                 )
             }
             IconButton(
-                onClick = { if (selectedWeek < TOTAL_WEEKS) selectedWeek++ },
-                enabled = selectedWeek < TOTAL_WEEKS,
+                onClick = { if (selectedWeek < totalWeeks) selectedWeek++ },
+                enabled = selectedWeek < totalWeeks,
             ) {
                 Icon(
                     painter = rememberSymbolPainter(MiuixIcons.Symbol.ChevronForward, defaultSize = 22.dp),
                     contentDescription = "下一周",
                     modifier = Modifier.size(22.dp),
-                    tint = if (selectedWeek < TOTAL_WEEKS) scheme.onSurface else scheme.disabledOnSurface,
+                    tint = if (selectedWeek < totalWeeks) scheme.onSurface else scheme.disabledOnSurface,
                 )
             }
+        }
+
+        if (weekCourses.isEmpty()) {
+            Text(
+                "第 $selectedWeek 周没有课",
+                style = MiuixTheme.textStyles.footnote1,
+                color = scheme.onSurfaceVariantSummary,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+            )
         }
 
         // 固定表头：星期行不随纵向滚动，横向与下方网格共享同一个 scrollState

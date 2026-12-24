@@ -117,6 +117,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     /** 启动时的刷新：带重新登录，失败时退回登录页。 */
     private fun bootstrap() {
+        loading = true
         viewModelScope.launch {
             repo.bootstrap().fold(
                 onSuccess = { loading = false; message = "已更新" },
@@ -143,6 +144,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     prefilledAccount = account.trim()
                     prefilledPassword = password
                     screen = Screen.Main
+                    loading = false
                     refresh()
                 },
                 onFailure = { e ->
@@ -154,6 +156,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun refresh() {
+        if (loading) return
         loading = true
         viewModelScope.launch {
             repo.refresh().fold(
@@ -270,7 +273,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     /** 切换要查看的学期（只影响课表和考试，成绩本来包含全部学期）。 */
     fun selectSemester(sem: String) {
-        if (sem == repo.semester.value) return
+        if (sem == repo.semester.value || loading) return
         loading = true
         viewModelScope.launch {
             repo.selectSemester(sem).fold(

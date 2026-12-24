@@ -16,6 +16,7 @@ import com.xaut.jwgl.data.UpdateDownloader
 import com.xaut.jwgl.data.UpdateInfo
 import com.xaut.jwgl.data.UpdateTaskStore
 import java.io.File
+import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -25,6 +26,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.json.JSONObject
 
 /**
  * 应用内更新下载前台服务。
@@ -37,6 +39,7 @@ class UpdateDownloadService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var job: Job? = null
     private var destFile: File? = null
+    private var partsFile: File? = null
     private lateinit var downloader: UpdateDownloader
     private lateinit var notifications: NotificationManager
     private var lastPercent = -1
@@ -52,7 +55,11 @@ class UpdateDownloadService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
-            ACTION_CANCEL -> cancelCurrent()
+            ACTION_CANCEL -> {
+                // 通知栏取消走 getForegroundService 启动时，需先满足前台服务通知要求
+                if (!foregroundStarted) startForegroundCompat(buildFallbackNotification())
+                cancelCurrent()
+            }
             ACTION_START -> startDownload()
             else -> {
                 stopForeground(STOP_FOREGROUND_REMOVE)
@@ -70,6 +77,7 @@ class UpdateDownloadService : Service() {
         job = null
         if (wasDownloading) {
             destFile?.delete()
+            partsFile?.delete()
             UpdateTaskStore.downloading.value = false
             UpdateTaskStore.progress.value = 0f
             UpdateTaskStore.clearActive(applicationContext)
@@ -93,11 +101,18 @@ class UpdateDownloadService : Service() {
         val app = applicationContext
         val dir = app.getExternalFilesDir("updates") ?: File(app.filesDir, "updates")
         val dest = File(dir, "xaut-jwgl-v${update.version}.apk")
+        val parts = File(dir, dest.name + ".parts")
         // 清理之前版本留下的安装包，只保留本次要下载的文件
         dir.listFiles()?.forEach { f ->
             if (f.isFile && f.name.endsWith(".apk") && f.name != dest.name) f.delete()
         }
         destFile = dest
+        partsFile = parts
+        // 进程被杀后重新拉起：读取分片进度从断点续传
+        val resume = if (dest.exists() && parts.exists()) loadResume(parts) else emptyMap()
+        if (resume.isEmpty() && parts.exists()) parts.delete()
+        val partProgress = ConcurrentHashMap<Int, Long>().apply { putAll(resume) }
+        var lastSaveAt = 0L
         lastPercent = -1
         UpdateTaskStore.downloading.value = true
         UpdateTaskStore.progress.value = 0f
@@ -105,21 +120,36 @@ class UpdateDownloadService : Service() {
 
         job = scope.launch(Dispatchers.IO) {
             try {
-                val file = downloader.download(update, dest) { p ->
-                    UpdateTaskStore.progress.value = p
-                    val pct = (p * 100).toInt().coerceIn(0, 100)
-                    if (pct != lastPercent) {
-                        lastPercent = pct
-                        notifications.notify(NOTIF_ID, buildProgressNotification(update, p))
-                    }
-                }
+                val file = downloader.download(
+                    update = update,
+                    dest = dest,
+                    onProgress = { p ->
+                        UpdateTaskStore.progress.value = p
+                        val pct = (p * 100).toInt().coerceIn(0, 100)
+                        if (pct != lastPercent) {
+                            lastPercent = pct
+                            notifications.notify(NOTIF_ID, buildProgressNotification(update, p))
+                        }
+                    },
+                    resume = resume,
+                    onPartProgress = { index, written ->
+                        partProgress[index] = written
+                        val now = System.currentTimeMillis()
+                        if (now - lastSaveAt >= 700L) {
+                            lastSaveAt = now
+                            saveResume(parts, partProgress)
+                        }
+                    },
+                )
                 withContext(Dispatchers.Main.immediate) { onSuccess(update, file) }
             } catch (e: CancellationException) {
                 dest.delete()
+                parts.delete()
                 withContext(NonCancellable + Dispatchers.Main.immediate) { onCancelled() }
                 throw e
             } catch (e: Throwable) {
                 dest.delete()
+                parts.delete()
                 withContext(Dispatchers.Main.immediate) { onFailed(update, e) }
             }
         }
@@ -142,6 +172,7 @@ class UpdateDownloadService : Service() {
     }
 
     private fun onSuccess(update: UpdateInfo, file: File) {
+        partsFile?.delete()
         UpdateTaskStore.downloading.value = false
         UpdateTaskStore.progress.value = 1f
         UpdateTaskStore.setPendingInstall(applicationContext, file.absolutePath)
@@ -155,6 +186,7 @@ class UpdateDownloadService : Service() {
     }
 
     private fun onFailed(update: UpdateInfo, e: Throwable) {
+        partsFile?.delete()
         UpdateTaskStore.downloading.value = false
         UpdateTaskStore.progress.value = 0f
         UpdateTaskStore.clearActive(applicationContext)
@@ -168,6 +200,7 @@ class UpdateDownloadService : Service() {
     }
 
     private fun onCancelled() {
+        partsFile?.delete()
         UpdateTaskStore.downloading.value = false
         UpdateTaskStore.progress.value = 0f
         UpdateTaskStore.clearActive(applicationContext)
@@ -265,12 +298,32 @@ class UpdateDownloadService : Service() {
         )
     }
 
-    private fun cancelIntent(): PendingIntent = PendingIntent.getService(
+    private fun cancelIntent(): PendingIntent = PendingIntent.getForegroundService(
         this,
         1,
         Intent(this, UpdateDownloadService::class.java).setAction(ACTION_CANCEL),
         PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
     )
+
+    private fun loadResume(file: File): Map<Int, Long> = runCatching {
+        val obj = JSONObject(file.readText())
+        buildMap {
+            val keys = obj.keys()
+            while (keys.hasNext()) {
+                val key = keys.next()
+                val index = key.toIntOrNull() ?: continue
+                put(index, obj.optLong(key, 0L))
+            }
+        }
+    }.getOrDefault(emptyMap())
+
+    private fun saveResume(file: File, parts: Map<Int, Long>) {
+        runCatching {
+            val obj = JSONObject()
+            for ((index, written) in parts) obj.put(index.toString(), written)
+            file.writeText(obj.toString())
+        }
+    }
 
     companion object {
         private const val CHANNEL_ID = "update_download"
@@ -286,7 +339,7 @@ class UpdateDownloadService : Service() {
 
         fun cancel(context: Context) {
             val intent = Intent(context, UpdateDownloadService::class.java).setAction(ACTION_CANCEL)
-            runCatching { context.startService(intent) }
+            runCatching { context.startForegroundService(intent) }
         }
     }
 }

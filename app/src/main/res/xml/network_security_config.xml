@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<network-security-config>
+    <!-- 默认只允许 HTTPS；仅教务系统域名允许 HTTP 明文 -->
+    <base-config cleartextTrafficPermitted="false" />
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="true">jwgl.xaut.edu.cn</domain>
+    </domain-config>
+</network-security-config>

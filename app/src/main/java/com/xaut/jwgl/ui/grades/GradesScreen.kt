@@ -15,6 +15,10 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -24,8 +28,12 @@ import com.xaut.jwgl.data.Grade
 import com.xaut.jwgl.data.GradeSummary
 import com.xaut.jwgl.ui.components.semesterLabel
 import top.yukonga.miuix.kmp.basic.Card
+import top.yukonga.miuix.kmp.basic.PullToRefresh
 import top.yukonga.miuix.kmp.basic.SmallTopAppBar
 import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.basic.TextField
+import top.yukonga.miuix.kmp.blur.Backdrop
+import top.yukonga.miuix.kmp.glass.GlassDropdownPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 /** 成绩是否是数字。教务系统里既有百分制也有「优秀/良好/及格/中」这类等级制。 */
@@ -50,52 +58,120 @@ internal fun gradeBand(score: String): ScoreBand {
 
 enum class ScoreBand { Excellent, Pass, Fail, Unknown }
 
-/** 成绩页：顶部汇总 + 按学期分组。 */
+/** 成绩页：顶部汇总 + 学期筛选 + 课程搜索 + 按学期分组。 */
 @Composable
-fun GradesScreen(grades: List<Grade>, summary: GradeSummary?) {
+fun GradesScreen(
+    grades: List<Grade>,
+    summary: GradeSummary?,
+    loading: Boolean,
+    onRefresh: () -> Unit,
+    pageBackdrop: Backdrop? = null,
+) {
     val scheme = MiuixTheme.colorScheme
-    val bySemester = grades.groupBy { it.semester }.toSortedMap(compareByDescending { it })
+    var query by remember { mutableStateOf("") }
+    var selectedSemester by remember { mutableStateOf("全部学期") }
+
+    val semesters = remember(grades) {
+        grades.map { it.semester }.filter { it.isNotBlank() }.distinct().sortedDescending()
+    }
+    val filterItems = remember(semesters) { listOf("全部学期") + semesters }
+    val filterIndex = filterItems.indexOf(selectedSemester).let { if (it >= 0) it else 0 }
+
+    val filtered = remember(grades, query, selectedSemester) {
+        val q = query.trim()
+        grades.filter { g ->
+            (selectedSemester == "全部学期" || g.semester == selectedSemester) &&
+                (q.isBlank() || g.name.contains(q, ignoreCase = true) || g.courseCode.contains(q, ignoreCase = true))
+        }
+    }
+    val bySemester = remember(filtered) {
+        filtered.groupBy { it.semester }.toSortedMap(compareByDescending { it })
+    }
 
     Column(Modifier.fillMaxSize().background(scheme.surface)) {
         SmallTopAppBar(title = "成绩")
 
-        LazyColumn(
-            Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 12.dp, bottom = 110.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+        PullToRefresh(
+            isRefreshing = loading,
+            onRefresh = onRefresh,
+            modifier = Modifier.fillMaxSize(),
+            refreshTexts = listOf("下拉刷新", "松开刷新", "正在刷新…", "刷新完成"),
         ) {
-            item(key = "summary") { SummaryCard(summary) }
+            LazyColumn(
+                Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 12.dp, bottom = 110.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                item(key = "summary") { SummaryCard(summary) }
 
-            if (grades.isEmpty()) {
-                item(key = "empty") {
-                    Card(modifier = Modifier.fillMaxWidth(), insideMargin = PaddingValues(20.dp)) {
-                        Text(
-                            "还没有成绩数据",
-                            style = MiuixTheme.textStyles.body1,
-                            color = scheme.onSurfaceVariantSummary,
-                        )
+                item(key = "filters") {
+                    Card(modifier = Modifier.fillMaxWidth(), insideMargin = PaddingValues(0.dp)) {
+                        Column {
+                            GlassDropdownPreference(
+                                backdrop = pageBackdrop,
+                                items = filterItems,
+                                selectedIndex = filterIndex,
+                                title = "筛选学期",
+                                summary = "按学期查看成绩",
+                                onSelectedIndexChange = { index ->
+                                    selectedSemester = filterItems.getOrElse(index) { "全部学期" }
+                                },
+                            )
+                            Box(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+                                TextField(
+                                    value = query,
+                                    onValueChange = { query = it },
+                                    label = "搜索课程名称或代码",
+                                    useLabelAsPlaceholder = true,
+                                    singleLine = true,
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                            }
+                        }
                     }
                 }
-            }
 
-            for ((sem, list) in bySemester) {
-                item(key = "h-$sem") {
-                    Text(
-                        semesterLabel(sem),
-                        style = MiuixTheme.textStyles.subtitle,
-                        color = scheme.onSurfaceVariantSummary,
-                        modifier = Modifier.padding(start = 4.dp, top = 4.dp),
-                    )
+                if (grades.isEmpty()) {
+                    item(key = "empty") {
+                        Card(modifier = Modifier.fillMaxWidth(), insideMargin = PaddingValues(20.dp)) {
+                            Text(
+                                "还没有成绩数据",
+                                style = MiuixTheme.textStyles.body1,
+                                color = scheme.onSurfaceVariantSummary,
+                            )
+                        }
+                    }
+                } else if (filtered.isEmpty()) {
+                    item(key = "empty-filter") {
+                        Card(modifier = Modifier.fillMaxWidth(), insideMargin = PaddingValues(20.dp)) {
+                            Text(
+                                "没有符合条件的成绩",
+                                style = MiuixTheme.textStyles.body1,
+                                color = scheme.onSurfaceVariantSummary,
+                            )
+                        }
+                    }
                 }
-                items(
-                    count = list.size,
-                    key = { idx -> "g-$sem-$idx-${list[idx].courseCode}" },
-                ) { idx ->
-                    GradeCard(list[idx])
-                }
-            }
 
-            item(key = "tail") { Spacer(Modifier.height(4.dp)) }
+                for ((sem, list) in bySemester) {
+                    item(key = "h-$sem") {
+                        Text(
+                            semesterLabel(sem),
+                            style = MiuixTheme.textStyles.subtitle,
+                            color = scheme.onSurfaceVariantSummary,
+                            modifier = Modifier.padding(start = 4.dp, top = 4.dp),
+                        )
+                    }
+                    items(
+                        count = list.size,
+                        key = { idx -> "g-$sem-$idx-${list[idx].courseCode}" },
+                    ) { idx ->
+                        GradeCard(list[idx])
+                    }
+                }
+
+                item(key = "tail") { Spacer(Modifier.height(4.dp)) }
+            }
         }
     }
 }

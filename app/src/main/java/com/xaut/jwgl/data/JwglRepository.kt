@@ -3,6 +3,8 @@ package com.xaut.jwgl.data
 import android.content.Context
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.time.LocalDate
 import java.time.temporal.ChronoUnit
 
@@ -18,6 +20,7 @@ class JwglRepository(private val context: Context) {
     val client = JwglClient(store)
     private val updater = GitHubUpdater()
     private val updateDownloader = UpdateDownloader()
+    private val refreshMutex = Mutex()
 
     // ---- 对外状态 ----
 
@@ -137,7 +140,9 @@ class JwglRepository(private val context: Context) {
     // ---- 刷新 ----
 
     suspend fun refresh(): Result<Unit> = runCatching {
-        withAutoRelogin { refreshOnce() }
+        refreshMutex.withLock {
+            withAutoRelogin { refreshOnce() }
+        }
     }
 
     private suspend fun refreshOnce() {
@@ -180,7 +185,9 @@ class JwglRepository(private val context: Context) {
 
     /** 切换学期：只重新拉该学期的课表和考试，成绩本身包含全部学期。 */
     suspend fun selectSemester(sem: String): Result<Unit> = runCatching {
-        withAutoRelogin { selectSemesterOnce(sem) }
+        refreshMutex.withLock {
+            withAutoRelogin { selectSemesterOnce(sem) }
+        }
     }
 
     private suspend fun selectSemesterOnce(sem: String) {
