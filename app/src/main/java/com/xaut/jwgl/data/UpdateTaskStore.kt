@@ -53,6 +53,25 @@ object UpdateTaskStore {
         if (active != null) {
             runCatching { parseUpdate(JSONObject(active)) }.getOrNull()?.let { activeUpdate.value = it }
         }
+        cleanupOldPackages(context)
+    }
+
+    /** 清理 updates 目录里旧版本安装包：只保留当前待安装 / 正在下载的文件，其余全部删除。 */
+    private fun cleanupOldPackages(context: Context) {
+        val app = context.applicationContext
+        val dir = app.getExternalFilesDir("updates") ?: File(app.filesDir, "updates")
+        val keep = mutableSetOf<String>()
+        pendingInstallPath.value?.let { keep.add(File(it).name) }
+        activeUpdate.value?.let {
+            val name = "xaut-jwgl-v${it.version}.apk"
+            keep.add(name)
+            keep.add("$name.parts")
+        }
+        dir.listFiles()?.forEach { f ->
+            if (f.isFile && (f.name.endsWith(".apk") || f.name.endsWith(".parts")) && f.name !in keep) {
+                runCatching { f.delete() }
+            }
+        }
     }
 
     fun saveActive(context: Context, update: UpdateInfo) {
