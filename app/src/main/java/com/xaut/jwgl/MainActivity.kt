@@ -500,15 +500,6 @@ private fun MainScaffold(vm: MainViewModel) {
                     indicatorColor = scheme.primary.copy(alpha = 0.12f),
                 )
 
-                if (loading) {
-                    LinearProgressIndicator(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .statusBarsPadding()
-                            .height(3.dp)
-                            .align(Alignment.TopCenter),
-                    )
-                }
             }
 
             // 周课表容器变换：从右上角「周课表」椭球按钮的位置和圆角出发，逐渐放大到全屏
